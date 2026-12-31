@@ -147,13 +147,17 @@ node tools/publish/cli.mjs --pack                             # 预览 tarball
 node tools/publish/cli.mjs --scope @blitzts --access public --publish --yes
 ```
 
-产物包含 `index.ts`、`dom.ts`、`canvas2d.ts`、`blitz.d.ts`、`ffi.json`、`LICENSE`、`README.md`（0 `.js`、0 `any`、0 `__DEV__`）。`ffi.json` 保留全部 155 个 C ABI 绑定与系统库，`libraries` 默认为空数组；使用时指向自己编译的 `target/release/libblitz_capi.a` 即可：
+产物包含 `index.ts`、`dom.ts`、`canvas2d.ts`、`history.ts`、`blitz-abi.ts`、`ffi.json`、`LICENSE`、`README.md`（0 `.js`、0 `any`、0 `__DEV__`）。`ffi.json` 保留全部 158 个 C ABI 绑定与系统库，`libraries` 默认为空数组；平台原生库由可选依赖提供：
 
-```ts
-import { document, init, requestAnimationFrame } from '@blitzts/dom/index.ts';
+```bash
+node tools/publish/platform-cli.mjs                                    # 生成 + ELF 校验
+node tools/publish/platform-cli.mjs --pack                             # 预览 tarball（7.8 MB）
+node tools/publish/platform-cli.mjs --scope @blitzts --access public --publish --yes
 ```
 
-GitHub Actions：`ci.yml` 在 push 时做严格校验，`publish.yml` 手动触发发布（使用仓库 `NPM_TOKEN` secret）。
+`@blitzts/blitz-capi-linux-x64` 打包 strip 后的 `libblitz_capi.so`（17.9 MB，ABI v1 / FFI format 6），`@blitzts/dom` 以 `optionalDependencies` 引用；npm tarball 自身 gzip 压缩后约 7.8 MB，无需 postinstall 或解压。`.so` 由 GitHub Release `v<version>` 提供资产，`publish-platform.yml` 下载后发布。其他平台需自行构建 `libblitz_capi.so` / `.a` 并传入 `--ffi <path>`。
+
+GitHub Actions：`ci.yml` 在 push 时做严格校验，`publish.yml` 发布 `@blitzts/dom`，`publish-platform.yml` 发布平台原生库（均使用仓库 `NPM_TOKEN` secret）。
 
 ## 验证
 
