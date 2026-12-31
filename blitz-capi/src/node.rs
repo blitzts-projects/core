@@ -2,7 +2,7 @@
 
 use std::ffi::c_void;
 
-use blitz_dom::{LocalName, NodeData, QualName, local_name, ns};
+use blitz_dom::{LocalName, NodeData, QualName, ScrollBehavior, ScrollLogicalPosition, local_name, ns};
 
 use crate::c_fn;
 use crate::document::find_doc;
@@ -480,7 +480,7 @@ c_fn! {
         let bounds = find_in_all(|ds| {
             let id = ds.id(node)?;
             let n = ds.doc.get_node(id)?;
-            let pos = n.absolute_position(0.0, 0.0);
+            let pos = n.absolute_position(n.scroll_offset().x as f32, n.scroll_offset().y as f32);
             let size = n.final_layout().size;
             Some([pos.x, pos.y, size.width, size.height])
         });
@@ -561,6 +561,92 @@ c_fn! {
                     ds.listeners.remove(&(node, event.to_string()));
                 }
             }
+        });
+    }
+}
+
+fn scroll_position(value: u32) -> ScrollLogicalPosition {
+    match value {
+        0 => ScrollLogicalPosition::Start,
+        1 => ScrollLogicalPosition::Center,
+        2 => ScrollLogicalPosition::End,
+        _ => ScrollLogicalPosition::Nearest,
+    }
+}
+
+c_fn! {
+    /// Write viewport-relative layout metrics as 12 f64 into `out`:
+    /// [x, y, width, height, client_width, client_height, scroll_width, scroll_height,
+    ///  scroll_left, scroll_top, offset_left, offset_top].
+    blitz_node_layout_metrics(node: Handle, out: *mut u8, cap: usize) -> bool {
+        if cap < 96 {
+            return false;
+        }
+        let values = find_in_all(|ds| {
+            let id = ds.id(node)?;
+            let n = ds.doc.get_node(id)?;
+            let layout = n.final_layout();
+            let pos = n.absolute_position(n.scroll_offset().x as f32, n.scroll_offset().y as f32);
+            let viewport_scroll = ds.doc.viewport_scroll();
+            let border = layout.border;
+            let scrollbar = layout.scrollbar_size;
+            let client_w = (layout.size.width - border.left - border.right - scrollbar.width).max(0.0);
+            let client_h = (layout.size.height - border.top - border.bottom - scrollbar.height).max(0.0);
+            let overflow = layout.scrollable_overflow_rect;
+            let scroll_w = overflow.right().max(client_w);
+            let scroll_h = overflow.bottom().max(client_h);
+            let offset = n.scroll_offset();
+            Some([
+                pos.x as f64 - viewport_scroll.x,
+                pos.y as f64 - viewport_scroll.y,
+                layout.size.width as f64,
+                layout.size.height as f64,
+                client_w as f64,
+                client_h as f64,
+                scroll_w as f64,
+                scroll_h as f64,
+                offset.x,
+                offset.y,
+                layout.location.x as f64,
+                layout.location.y as f64,
+            ])
+        });
+        let Some(values) = values else {
+            return false;
+        };
+        // SAFETY: caller promised `out` has at least `cap >= 96` writable bytes.
+        let bytes = unsafe { out_slice(out, 96) };
+        for (i, value) in values.iter().enumerate() {
+            bytes[i * 8..i * 8 + 8].copy_from_slice(&value.to_ne_bytes());
+        }
+        true
+    }
+}
+
+c_fn! {
+    /// Scroll an element to an absolute offset in CSS pixels.
+    blitz_node_scroll_to(node: Handle, x: f64, y: f64) -> () {
+        find_in_all(|ds| {
+            let id = ds.id(node)?;
+            ds.doc.scroll_to(id, x, y, ScrollBehavior::Instant);
+            Some(())
+        });
+    }
+}
+
+c_fn! {
+    /// Scroll the viewport so an element is visible.
+    /// `block` / `inline`: 0=start, 1=center, 2=end, 3=nearest.
+    blitz_node_scroll_into_view(node: Handle, block: u32, inline: u32) -> () {
+        find_in_all(|ds| {
+            let id = ds.id(node)?;
+            ds.doc.scroll_into_view(
+                id,
+                ScrollBehavior::Instant,
+                scroll_position(block),
+                scroll_position(inline),
+            );
+            Some(())
         });
     }
 }

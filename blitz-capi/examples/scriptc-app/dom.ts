@@ -766,14 +766,100 @@ export class BlitzElement extends BlitzNode {
     blitzDocumentSynthesizeClick(this.doc, this.handle);
   }
 
-  getBoundingClientRect(): DOMRect {
-    const buf = new Uint8Array(16);
-    if (!blitzNodeBounds(this.handle, buf)) {
-      return new DOMRect(0, 0, 0, 0);
-    }
-    const [x, y, width, height] = new Float32Array(buf.buffer);
-    return new DOMRect(x, y, width, height);
+  private layoutMetrics(): Float64Array | null {
+    const buf = new Uint8Array(96);
+    if (!blitzNodeLayoutMetrics(this.handle, buf)) return null;
+    return new Float64Array(buf.buffer);
   }
+
+  /** Viewport-relative border box. */
+  getBoundingClientRect(): DOMRect {
+    const m = this.layoutMetrics();
+    if (m === null) return new DOMRect(0, 0, 0, 0);
+    return new DOMRect(m[0], m[1], m[2], m[3]);
+  }
+
+  /** Block-level elements map to a single client rect. */
+  getClientRects(): DOMRect[] {
+    const m = this.layoutMetrics();
+    return m === null ? [] : [new DOMRect(m[0], m[1], m[2], m[3])];
+  }
+
+  /** Border-box dimensions in CSS pixels. */
+  get offsetWidth(): number {
+    const m = this.layoutMetrics();
+    return m === null ? 0 : m[2];
+  }
+  get offsetHeight(): number {
+    const m = this.layoutMetrics();
+    return m === null ? 0 : m[3];
+  }
+  /** Offset relative to the layout parent, in CSS pixels. */
+  get offsetLeft(): number {
+    const m = this.layoutMetrics();
+    return m === null ? 0 : m[10];
+  }
+  get offsetTop(): number {
+    const m = this.layoutMetrics();
+    return m === null ? 0 : m[11];
+  }
+
+  /** Padding-box dimensions (border and scrollbar excluded). */
+  get clientWidth(): number {
+    const m = this.layoutMetrics();
+    return m === null ? 0 : m[4];
+  }
+  get clientHeight(): number {
+    const m = this.layoutMetrics();
+    return m === null ? 0 : m[5];
+  }
+
+  /** Scrollable content dimensions, at least the padding box. */
+  get scrollWidth(): number {
+    const m = this.layoutMetrics();
+    return m === null ? 0 : m[6];
+  }
+  get scrollHeight(): number {
+    const m = this.layoutMetrics();
+    return m === null ? 0 : m[7];
+  }
+  get scrollLeft(): number {
+    const m = this.layoutMetrics();
+    return m === null ? 0 : m[8];
+  }
+  set scrollLeft(v: number) {
+    blitzNodeScrollTo(this.handle, v, this.scrollTop);
+  }
+  get scrollTop(): number {
+    const m = this.layoutMetrics();
+    return m === null ? 0 : m[9];
+  }
+  set scrollTop(v: number) {
+    blitzNodeScrollTo(this.handle, this.scrollLeft, v);
+  }
+
+  scrollTo(x: number, y: number): void {
+    blitzNodeScrollTo(this.handle, x, y);
+  }
+  scrollBy(dx: number, dy: number): void {
+    blitzNodeScrollTo(this.handle, this.scrollLeft + dx, this.scrollTop + dy);
+  }
+  scrollIntoView(options?: ScrollIntoViewOptions): void {
+    blitzNodeScrollIntoView(this.handle, scrollPosition(options?.block), scrollPosition(options?.inline));
+  }
+}
+
+export interface ScrollIntoViewOptions {
+  block?: "start" | "center" | "end" | "nearest";
+  inline?: "start" | "center" | "end" | "nearest";
+  behavior?: "auto" | "instant" | "smooth";
+}
+
+function scrollPosition(value: string | undefined): number {
+  if (value === "start") return 0;
+  if (value === "center") return 1;
+  if (value === "end") return 2;
+  return 3;
 }
 
 export class ComputedStyle {
@@ -855,6 +941,27 @@ export class BlitzWindow {
     const buf = new Uint8Array(12);
     if (!blitzDocumentViewport(this.doc, buf)) return 0;
     return new Float32Array(buf.buffer)[1];
+  }
+  get devicePixelRatio(): number {
+    const buf = new Uint8Array(12);
+    if (!blitzDocumentViewport(this.doc, buf)) return 1;
+    return new Float32Array(buf.buffer)[2];
+  }
+  private scrollOffset(): Float64Array {
+    const buf = new Uint8Array(16);
+    if (!blitzDocumentScrollOffset(this.doc, buf)) return new Float64Array(2);
+    return new Float64Array(buf.buffer);
+  }
+  get scrollX(): number { return this.scrollOffset()[0]; }
+  get scrollY(): number { return this.scrollOffset()[1]; }
+  scrollTo(x: number, y: number): void {
+    blitzDocumentScroll(this.doc, x, y);
+  }
+  scroll(x: number, y: number): void {
+    this.scrollTo(x, y);
+  }
+  scrollBy(dx: number, dy: number): void {
+    this.scrollTo(this.scrollX + dx, this.scrollY + dy);
   }
   requestAnimationFrame(callback: FrameRequestCallback): number {
     ensureFrameCallback(this.engine);

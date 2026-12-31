@@ -237,6 +237,9 @@ bindings! {
     "Remove `child` from `parent`."; blitzNodeRemoveChild / blitz_node_remove_child (V(T::U32), V(T::U32)) -> Void;
     "Deep-clone a node."; blitzNodeClone / blitz_node_clone (V(T::U32)) -> U32;
     "Write layout bounds [x, y, width, height] as 4 f32 into `out`."; blitzNodeBounds / blitz_node_bounds (V(T::U32), V(T::MutBytes)) -> Bool;
+    "Write layout metrics [x, y, width, height, client_width, client_height, scroll_width, scroll_height, scroll_left, scroll_top, offset_left, offset_top] as 12 f64 into `out`."; blitzNodeLayoutMetrics / blitz_node_layout_metrics (V(T::U32), V(T::MutBytes)) -> Bool;
+    "Scroll an element to an absolute offset in CSS pixels."; blitzNodeScrollTo / blitz_node_scroll_to (V(T::U32), V(T::F64), V(T::F64)) -> Void;
+    "Scroll the viewport so an element is visible (block/inline: 0=start, 1=center, 2=end, 3=nearest)."; blitzNodeScrollIntoView / blitz_node_scroll_into_view (V(T::U32), V(T::U32), V(T::U32)) -> Void;
     "Return true if the node is an element."; blitzNodeIsElement / blitz_node_is_element (V(T::U32)) -> Bool;
     "Return true if the node is a text node."; blitzNodeIsText / blitz_node_is_text (V(T::U32)) -> Bool;
     "Register a retained DOM event listener on `node` for `event`."; blitzNodeAddEventListener / blitz_node_add_event_listener (V(T::U32), V(T::String), Cb(CallbackId::Listener), Ctx(CallbackId::Listener)) -> Void;
