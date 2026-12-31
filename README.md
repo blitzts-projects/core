@@ -155,9 +155,18 @@ node tools/publish/platform-cli.mjs --pack                             # 预览 
 node tools/publish/platform-cli.mjs --scope @blitzts --access public --publish --yes
 ```
 
-`@blitzts/blitz-capi-linux-x64` 打包 strip 后的 `libblitz_capi.so`（17.9 MB，ABI v1 / FFI format 6），`@blitzts/dom` 以 `optionalDependencies` 引用；npm tarball 自身 gzip 压缩后约 7.8 MB，无需 postinstall 或解压。`.so` 由 GitHub Release `v<version>` 提供资产，`publish-platform.yml` 下载后发布。其他平台需自行构建 `libblitz_capi.so` / `.a` 并传入 `--ffi <path>`。
+平台包按 OS/CPU 拆分，由 `build-platform.yml` 矩阵在 Linux / macOS (arm64 + x64) / Windows runner 上构建、校验二进制头并上传到 GitHub Release `v<version>`，随后以 `optionalDependencies` 供 `@blitzts/dom` 按平台自动安装：
 
-GitHub Actions：`ci.yml` 在 push 时做严格校验，`publish.yml` 发布 `@blitzts/dom`，`publish-platform.yml` 发布平台原生库（均使用仓库 `NPM_TOKEN` secret）。
+| 平台包 | 库文件 | 目标 |
+|---|---|---|
+| `@blitzts/blitz-capi-linux-x64` | `libblitz_capi.so` | Linux x64 (glibc) |
+| `@blitzts/blitz-capi-darwin-arm64` | `libblitz_capi.dylib` | macOS Apple Silicon |
+| `@blitzts/blitz-capi-darwin-x64` | `libblitz_capi.dylib` | macOS Intel |
+| `@blitzts/blitz-capi-win32-x64` | `blitz_capi.dll` | Windows x64 |
+
+Linux x64 的 strip 后库 17.9 MB，npm tarball gzip 后 7.8 MB；无需 postinstall 或解压。其他平台可自行构建并传入 `--ffi <path>`。
+
+GitHub Actions：`ci.yml` 在 push 时做严格校验，`publish.yml` 发布 `@blitzts/dom`，`build-platform.yml` 构建并发布平台原生库（发布需仓库 `NPM_TOKEN` secret）。
 
 ## 验证
 
