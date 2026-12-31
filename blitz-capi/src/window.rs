@@ -16,6 +16,8 @@ use std::thread::JoinHandle;
 use winit::application::ApplicationHandler;
 #[cfg(target_os = "linux")]
 use winit::platform::x11::EventLoopBuilderExtX11;
+#[cfg(target_os = "windows")]
+use winit::platform::windows::EventLoopBuilderExtWindows;
 use winit::dpi::LogicalSize;
 use winit::event::{ButtonSource, ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
@@ -215,8 +217,9 @@ impl WindowHandle {
         let (ready_tx, ready_rx) = mpsc::channel();
         let thread = std::thread::spawn(move || {
             let mut builder = EventLoop::builder();
-            // scriptc's runtime owns the main thread; allow the GUI thread on X11.
-            #[cfg(target_os = "linux")]
+            // scriptc's runtime owns the main thread; allow the GUI thread on
+            // Windows and X11 (both gate EventLoop::new on is_main_thread).
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             builder.with_any_thread(true);
             let Ok(event_loop) = builder.build() else {
                 let _ = ready_tx.send(None);
