@@ -63,7 +63,7 @@ jobs:
             runner: windows-latest
             lib: blitz_capi.dll
     runs-on: ${{ matrix.runner }}
-    if: inputs.platforms == '' || contains(split(inputs.platforms, ','), matrix.platform)
+    if: inputs.platforms == '' || contains(inputs.platforms, matrix.platform)
     permissions:
       contents: write
     steps:
