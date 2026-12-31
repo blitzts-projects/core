@@ -35,11 +35,13 @@ export function normalizeScope(scope) {
 }
 
 export function npmPublish(dir, pkgName, args) {
-  const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
+  // Node 22 refuses to spawn .cmd files directly on Windows without shell:true.
+  const npmCmd = "npm";
+  const spawnOpts = { encoding: "utf8", shell: process.platform === "win32" };
   if (args.publish) {
     const viewArgs = ["view", `${pkgName}@${args.version}`, "version"];
     if (args.registry) viewArgs.push("--registry", args.registry);
-    const view = spawnSync(npmCmd, viewArgs, { encoding: "utf8" });
+    const view = spawnSync(npmCmd, viewArgs, spawnOpts);
     if (view.status === 0 && view.stdout.trim()) {
       console.log(`Skip ${pkgName}@${args.version} (already published)`);
       return true;
@@ -50,7 +52,7 @@ export function npmPublish(dir, pkgName, args) {
   if (args.access) npmArgs.push("--access", args.access);
   if (args.publish && args.yes) npmArgs.push("--yes");
   console.log(`\n$ npm ${npmArgs.join(" ")}`);
-  const result = spawnSync(npmCmd, npmArgs, { encoding: "utf8" });
+  const result = spawnSync(npmCmd, npmArgs, spawnOpts);
   if (result.stdout) process.stdout.write(result.stdout);
   if (result.stderr) process.stderr.write(result.stderr);
   const output = (result.stdout ?? "") + (result.stderr ?? "");
