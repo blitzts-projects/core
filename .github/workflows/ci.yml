@@ -39,6 +39,8 @@ jobs:
           node-version: '22'
       - name: Install scriptc
         run: npm install -g scriptc
+      - name: Install fontconfig development files
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
       - name: Sync patch crates
         run: python3 scripts/sync_patches.py --upstream upstream-blitz
       - name: Build Blitz C ABI
