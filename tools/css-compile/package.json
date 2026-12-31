@@ -1,0 +1,12 @@
+{
+  "name": "@blitzts/css-compile",
+  "private": true,
+  "type": "module",
+  "description": "Precompile CSS into a static TS string constant for @blitzts/dom init({ css })",
+  "scripts": {
+    "compile": "node cli.mjs"
+  },
+  "devDependencies": {
+    "lightningcss": "^1.33.0"
+  }
+}

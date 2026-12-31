@@ -9,3 +9,5 @@ __pycache__/
 
 # Generated native TS npm package output.
 /dist/npm/
+
+node_modules/

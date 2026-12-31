@@ -75,6 +75,15 @@ The package declares \`"scriptc": { "source": true }\`, so scriptc compiles its
 provided by \`./blitz-abi.ts\` (imported from \`./index.ts\`), avoiding \`.d.ts\`
 declaration merging issues under \`--ffi\`.
 
+## Author CSS
+
+Pass \`css\` to \`init({ html, css })\` to inject an author \`<style>\` element. Blitz's
+Stylo cascade resolves selectors (including \`+\` / \`~\` / descendant), \`:hover\` /
+\`:active\` / \`:focus\`, \`!important\`, specificity and \`@media\`. Precompile your
+\`.css\` locally into a static TS string constant (\`tools/css-compile/cli.mjs\` in
+this repository) and pass it as \`css\` — the string is compiled into the binary
+with no runtime file IO.
+
 ## Linking the native library
 
 The package includes \`ffi.json\` with all C ABI bindings and system libraries,

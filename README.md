@@ -32,6 +32,8 @@ blitz-capi/
   tests/abi.rs             Rust C ABI 测试
 patches/blitz-canvas-bitmap.patch
 scripts/{sync_patches.py,build.sh}
+tools/publish/cli.mjs       生成并严格校验 @blitzts/dom 源码包
+tools/css-compile/cli.mjs   本地预编译 CSS → 静态 TS 字符串常量
 ```
 
 ## 构建
@@ -65,6 +67,7 @@ scriptc build main.ts --ffi ffi.json -o /tmp/main
 | 文件 | 内容 |
 |---|---|
 | `main.ts` | 最小 DOM 入口，`document.createElement` + 样式 + 事件 |
+| `css-demo.ts` | 作者样式表：`init({ css })` + 兄弟选择器 + `:hover` / `:active` + 级联 |
 | `dashboards.ts` | 三页 dashboard（overview / analytics / tasks），含交互 |
 | `canvas-smoke.ts` | Canvas 2D 最小端到端验证 |
 | `canvas-demo.ts` | 渐变、路径、clip、变换、文字、`drawImage`、`getImageData/putImageData` |
@@ -76,10 +79,25 @@ scriptc build main.ts --ffi ffi.json -o /tmp/main
 
 ## API 概览
 
-- **DOM**：`document.createElement/appendChild/removeChild/insertBefore`、`textContent`、`id`、`className`、`classList`、`setAttribute`、`style.*`、`addEventListener`、`getBoundingClientRect`、`click`、`document.getElementById`、`document.defaultView`、`BlitzDocument.resolve/render/savePng`。
+- **DOM**：`document.createElement/appendChild/removeChild/insertBefore`、`textContent`、`id`、`className`、`classList`、`setAttribute`、`style.*`、`addEventListener`、`getBoundingClientRect`、`click`、`document.getElementById`、`document.defaultView`、`BlitzDocument.resolve/render/savePng`、`BlitzDocument.dispatchPointer`（驱动 `:hover` / `:active`）。
+- **CSS 样式表**：`init({ html, css })` / `createDocument({ html, css })` 将 `css` 作为作者样式表注入 `<style>`，由 Blitz + Stylo 解析并计算级联，支持完整选择器、伪类、媒体查询与优先级；`window.getComputedStyle(el)` 读取级联后的计算样式。
 - **Canvas 2D**：完整标准 2D 表面——路径与 `Path2D`（含 SVG `d` 与椭圆弧）、`CanvasGradient`、`CanvasPattern`、`ImageData`、`DOMMatrix`、`TextMetrics`、`drawImage`、`getImageData/putImageData`、变换、状态栈、裁剪、合成、阴影、文本布局。
 - **帧与时钟**：`requestAnimationFrame` / `cancelAnimationFrame`、`performance.now()`、`window.runAnimationFrame(now?)`。每帧由宿主驱动（调用 `document.resolve(now)` 会先派发 rAF，再 flush Canvas、解析样式布局、派发事件），回调内新注册的 rAF 排到下一帧。
 - **全局变量说明**：scriptc 是 AOT 静态编译器，未定义的裸标识符不会查 `globalThis`，因此 `document` / `window` 需从 `./dom.ts` 导入。
+
+## 作者样式表与本地 CSS 预编译
+
+`init({ html, css })` 把 `css` 注入文档的 `<style>` 元素，Blitz 的 `DocumentMutator::flush()` 将其作为 `Origin::Author` 样式表交给 Stylo，因此选择器（含 `+` / `~` / 后代）、`:hover` / `:active` / `:focus`、`!important`、级联优先级与 `@media` 均由引擎原生处理。
+
+为避免运行时处理未规范化的 CSS，本地构建期用 LightningCSS 将 `.css` 规范化（合并 `@import`、展开嵌套、降级现代语法、压缩）并输出静态 TS 字符串常量：
+
+```bash
+npm --prefix tools/css-compile ci
+node tools/css-compile/cli.mjs --out blitz-capi/examples/scriptc-app/css-demo.generated.ts \
+  blitz-capi/examples/scriptc-app/css-demo.css
+```
+
+生成的常量直接传给 `init({ html, css: APP_CSS })`；scriptc 将字符串编译进二进制只读段，无运行时文件 IO。CI 使用 `--check` 校验生成物与源文件同步。
 
 ## 发布 DOM 包（原生 TS，`@blitzts/dom`）
 

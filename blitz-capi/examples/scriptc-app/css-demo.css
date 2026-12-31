@@ -1,0 +1,37 @@
+:root {
+  --accent: #2563eb;
+}
+
+body {
+  margin: 0;
+  background: #f8fafc;
+}
+
+.item {
+  padding: 12px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+}
+
+.item + .item {
+  margin-top: 8px;
+  background: #eff6ff;
+}
+
+.btn {
+  padding: 10px;
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.btn:hover {
+  background: #1d4ed8;
+}
+
+.btn:active {
+  background: #1e3a8a;
+}
+
+.btn.primary {
+  border: 2px solid #0f172a;
+}
