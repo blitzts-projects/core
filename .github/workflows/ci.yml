@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: DioxusLabs/blitz
-          ref: c3884a0
+          ref: c3884a04bf10a7b82f1dac3caf93c6f25c375681
           path: upstream-blitz
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v4
