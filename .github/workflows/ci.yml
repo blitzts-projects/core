@@ -1,0 +1,20 @@
+name: Native TS DOM verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Generate native TS DOM package and verify strictness
+        run: node tools/publish/cli.mjs
+      - name: Preview npm tarball contents
+        run: node tools/publish/cli.mjs --pack

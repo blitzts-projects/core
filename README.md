@@ -81,6 +81,24 @@ scriptc build main.ts --ffi ffi.json -o /tmp/main
 - **帧与时钟**：`requestAnimationFrame` / `cancelAnimationFrame`、`performance.now()`、`window.runAnimationFrame(now?)`。每帧由宿主驱动（调用 `document.resolve(now)` 会先派发 rAF，再 flush Canvas、解析样式布局、派发事件），回调内新注册的 rAF 排到下一帧。
 - **全局变量说明**：scriptc 是 AOT 静态编译器，未定义的裸标识符不会查 `globalThis`，因此 `document` / `window` 需从 `./dom.ts` 导入。
 
+## 发布 DOM 包（原生 TS，`@blitzts/dom`）
+
+DOM / Canvas 2D / rAF 层以**未编译 `.ts` 源码**发布为独立 npm 包 `@blitzts/dom`，与 `@blitzts/react`、`@blitzts/react-dom` 同 scope：
+
+```bash
+node tools/publish/cli.mjs                                    # 生成 + 严格校验
+node tools/publish/cli.mjs --pack                             # 预览 tarball
+node tools/publish/cli.mjs --scope @blitzts --access public --publish --yes
+```
+
+产物包含 `index.ts`、`dom.ts`、`canvas2d.ts`、`blitz.d.ts`、`ffi.json`、`LICENSE`、`README.md`（0 `.js`、0 `any`、0 `__DEV__`）。`ffi.json` 保留全部 155 个 C ABI 绑定与系统库，`libraries` 默认为空数组；使用时指向自己编译的 `target/release/libblitz_capi.a` 即可：
+
+```ts
+import { document, init, requestAnimationFrame } from '@blitzts/dom/index.ts';
+```
+
+GitHub Actions：`ci.yml` 在 push 时做严格校验，`publish.yml` 手动触发发布（使用仓库 `NPM_TOKEN` secret）。
+
 ## 验证
 
 ```bash

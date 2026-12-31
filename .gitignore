@@ -6,3 +6,6 @@ __pycache__/
 # and the pristine upstream checkout (BLITZ_UPSTREAM).
 /patches/blitz-dom/
 /patches/blitz-paint/
+
+# Generated native TS npm package output.
+/dist/npm/
