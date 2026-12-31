@@ -12,6 +12,12 @@
 
 import { CanvasRenderingContext2D } from "./canvas2d.ts";
 import {
+  MUTATION_ATTRIBUTES,
+  MUTATION_CHARACTER_DATA,
+  MUTATION_CHILD_LIST,
+  emitMutation,
+} from "./mutations.ts";
+import {
   BlitzHistory,
   BlitzLocation,
   DEFAULT_BASE_URL,
@@ -34,9 +40,33 @@ export const MOD_CONTROL = 0x08;
 export const MOD_META = 0x40;
 export const MOD_SHIFT = 0x200;
 
+export const EVENT_PHASE_CAPTURING = 1;
+export const EVENT_PHASE_AT_TARGET = 2;
+export const EVENT_PHASE_BUBBLING = 3;
+
+export const EVENT_FLAG_STOP_PROPAGATION = 1;
+export const EVENT_FLAG_STOP_IMMEDIATE = 2;
+export const EVENT_FLAG_PREVENT_DEFAULT = 4;
+
+export interface AddEventListenerOptions {
+  capture?: boolean;
+  once?: boolean;
+  passive?: boolean;
+}
+
+interface ListenerEntry {
+  listener: EventListener;
+  once: boolean;
+  passive: boolean;
+}
+
 const decoder = new TextDecoder();
-/// Retained DOM event listeners, keyed by (doc, node handle, event name).
-const listeners = new Map<number, Map<string, ((event: BlitzEvent) => void)[]>>();
+const encoder = new TextEncoder();
+/// Resource bytes keyed by resolved URL, used by Blitz's NetProvider.
+const resourceContents = new Map<string, Uint8Array>();
+let resourceLoader: ((url: string) => Uint8Array | string | null) | null = null;
+/// Retained DOM event listeners, keyed by (doc, node handle, event name, capture).
+const listeners = new Map<number, Map<string, ListenerEntry[]>>();
 /// Window-level event listeners, keyed by (doc, event name).
 const windowListeners = new Map<number, Map<string, ((event: BlitzEvent) => void)[]>>();
 
@@ -66,6 +96,49 @@ function ensureFrameCallback(targetEngine: number): void {
       map.delete(id);
       callback(timestamp);
     }
+  });
+}
+
+function resolveResource(url: string): Uint8Array | null {
+  const cached = resourceContents.get(url);
+  if (cached !== undefined) return cached;
+  if (resourceLoader !== null) {
+    const loaded = resourceLoader(url);
+    if (loaded !== null) {
+      return typeof loaded === "string" ? encoder.encode(loaded) : loaded;
+    }
+  }
+  return null;
+}
+
+/** Register in-memory bytes for a resource URL (relative to `DEFAULT_BASE_URL`). */
+export function registerResourceContent(url: string, content: string | Uint8Array): void {
+  resourceContents.set(url, typeof content === "string" ? encoder.encode(content) : content);
+}
+
+/** Clear all registered resource contents. */
+export function clearResourceContent(): void {
+  resourceContents.clear();
+}
+
+/** Install a fallback loader called for URLs not found in `resourceContents`. */
+export function setResourceLoader(
+  loader: ((url: string) => Uint8Array | string | null) | null,
+): void {
+  resourceLoader = loader;
+}
+
+/** Synchronously load a registered resource as bytes. */
+export function loadResource(url: string): Uint8Array | null {
+  return resolveResource(url);
+}
+
+function ensureResourceCallback(targetEngine: number): void {
+  blitzSetResourceCallback(targetEngine, (url, requestId) => {
+    const data = resolveResource(url);
+    // The C side resolves the owning document from `requestId`; pass 0 here.
+    if (data !== null) blitzDocumentProvideResource(0, requestId, data);
+    else blitzDocumentFailResource(0, requestId, "resource not found: " + url);
   });
 }
 
@@ -167,14 +240,29 @@ function wrap(handle: number, doc: number): BlitzNode | null {
   return node;
 }
 
-function listenerKey(handle: number, type: string): string {
-  return handle.toString() + ":" + type;
+/** Resolve a live C handle to its interned wrapper (for mutation records). */
+export function wrapNode(handle: number, doc: number): BlitzNode | null {
+  return wrap(handle, doc);
 }
 
-function listenerMap(doc: number): Map<string, EventListener[]> {
+/** True when `nodeHandle` is `ancestorHandle` or lives below it. */
+export function hasAncestor(nodeHandle: number, ancestorHandle: number): boolean {
+  let h = nodeHandle;
+  while (h !== 0) {
+    if (h === ancestorHandle) return true;
+    h = blitzNodeParent(h);
+  }
+  return false;
+}
+
+function listenerKey(handle: number, type: string, capture: boolean): string {
+  return handle.toString() + ":" + type + ":" + (capture ? "1" : "0");
+}
+
+function listenerMap(doc: number): Map<string, ListenerEntry[]> {
   let map = listeners.get(doc);
   if (map === undefined) {
-    map = new Map<string, EventListener[]>();
+    map = new Map<string, ListenerEntry[]>();
     listeners.set(doc, map);
   }
   return map;
@@ -235,7 +323,7 @@ export class BlitzEvent {
   which: number = 0;
   bubbles: boolean = true;
   cancelable: boolean = true;
-  eventPhase: number = 0;
+  eventPhase: number = EVENT_PHASE_AT_TARGET;
   isTrusted: boolean = true;
   timeStamp: number = 0;
   /** Populated for `popstate` events. */
@@ -270,21 +358,46 @@ export class BlitzEvent {
     this.oldURL = oldURL;
     this.newURL = newURL;
   }
-  preventDefault: () => void = () => { this.defaultPrevented = true; };
-  stopPropagation: () => void = () => {};
+  /** Keyboard code (currently mirrors `key` from Blitz's key_code). */
+  code: number = 0;
+  /** Wheel delta in CSS pixels. */
+  deltaX: number = 0;
+  deltaY: number = 0;
+  propagationStopped: boolean = false;
+  immediateStopped: boolean = false;
+  preventDefault: () => void = () => {
+    if (this.cancelable) this.defaultPrevented = true;
+  };
+  stopPropagation: () => void = () => {
+    this.propagationStopped = true;
+  };
+  stopImmediatePropagation: () => void = () => {
+    this.immediateStopped = true;
+    this.propagationStopped = true;
+  };
+  /** Flags returned to the C event dispatcher. */
+  dispatchFlags: () => number = () => {
+    let flags = 0;
+    if (this.propagationStopped) flags |= EVENT_FLAG_STOP_PROPAGATION;
+    if (this.immediateStopped) flags |= EVENT_FLAG_STOP_IMMEDIATE;
+    if (this.defaultPrevented) flags |= EVENT_FLAG_PREVENT_DEFAULT;
+    return flags;
+  };
 }
 
 export type EventListener = (event: BlitzEvent) => void;
 
 export class CSSStyleDeclaration {
   private handle: number;
+  private doc: number;
   // Blitz's style_attribute is not reflected into the DOM `style` attribute,
   // so track inline declarations on this handle to keep getPropertyValue accurate.
   private keys: string[] = [];
   private values: Map<string, string> = new Map<string, string>();
 
-  constructor(handle: number) {
+  constructor(handle: number, doc: number) {
     this.handle = handle;
+    this.doc = doc;
     this.reload();
   }
   private setEntry(name: string, value: string): void {
@@ -316,11 +429,13 @@ export class CSSStyleDeclaration {
     const css = camelToKebab(name);
     this.setEntry(css, value);
     blitzNodeSetStyle(this.handle, css, value);
+    emitMutation(MUTATION_ATTRIBUTES, this.handle, this.doc, "style");
   }
   removeProperty(name: string): void {
     const css = camelToKebab(name);
     this.removeEntry(css);
     blitzNodeRemoveStyle(this.handle, css);
+    emitMutation(MUTATION_ATTRIBUTES, this.handle, this.doc, "style");
   }
   getPropertyValue(name: string): string {
     return this.values.get(camelToKebab(name)) ?? "";
@@ -544,6 +659,11 @@ export class BlitzNode {
   }
   set textContent(value: string) {
     blitzNodeSetText(this.handle, value);
+    emitMutation(
+      this.nodeType === ELEMENT_NODE ? MUTATION_CHILD_LIST : MUTATION_CHARACTER_DATA,
+      this.handle,
+      this.doc,
+    );
   }
 
   appendChild(child: BlitzNode): BlitzNode {
@@ -553,6 +673,7 @@ export class BlitzNode {
       return child;
     }
     blitzNodeAppendChild(this.handle, child.handle);
+    emitMutation(MUTATION_CHILD_LIST, this.handle, this.doc);
     return child;
   }
 
@@ -563,12 +684,14 @@ export class BlitzNode {
       return child;
     }
     blitzNodeInsertBefore(this.handle, child.handle, ref === null ? 0 : ref.handle);
+    emitMutation(MUTATION_CHILD_LIST, this.handle, this.doc);
     return child;
   }
 
   removeChild(child: BlitzNode): BlitzNode {
     forgetSubtree(child.handle, this.doc);
     blitzNodeRemoveChild(this.handle, child.handle);
+    emitMutation(MUTATION_CHILD_LIST, this.handle, this.doc);
     return child;
   }
 
@@ -616,6 +739,29 @@ export class BlitzNode {
       h = blitzNodeParent(h);
     }
     return false;
+  }
+
+  /** Form control value (or the `value` attribute). Also available on `BlitzEvent.target`. */
+  get value(): string {
+    const out = new Uint8Array(4096);
+    const len = blitzNodeGetValue(this.handle, out);
+    if (len < 0) return "";
+    return decoder.decode(out.subarray(0, len));
+  }
+  set value(v: string) {
+    blitzNodeSetValue(this.handle, v);
+  }
+  get checked(): boolean {
+    return blitzNodeGetChecked(this.handle);
+  }
+  set checked(v: boolean) {
+    blitzNodeSetChecked(this.handle, v);
+  }
+  focus(): void {
+    blitzDocumentSetFocus(this.doc, this.handle);
+  }
+  blur(): void {
+    blitzDocumentBlur(this.doc);
   }
 }
 
@@ -696,7 +842,7 @@ export class BlitzElement extends BlitzNode {
   private canvasHandle: number = 0;
   constructor(handle: number, doc: number) {
     super(handle, doc);
-    this.style = new CSSStyleDeclaration(handle);
+    this.style = new CSSStyleDeclaration(handle, doc);
     this.classList = new DOMTokenList(this);
   }
 
@@ -748,9 +894,11 @@ export class BlitzElement extends BlitzNode {
   }
   setAttribute(name: string, value: string): void {
     blitzNodeSetAttribute(this.handle, name, value);
+    emitMutation(MUTATION_ATTRIBUTES, this.handle, this.doc, name);
   }
   removeAttribute(name: string): void {
     blitzNodeRemoveAttribute(this.handle, name);
+    emitMutation(MUTATION_ATTRIBUTES, this.handle, this.doc, name);
   }
   hasAttribute(name: string): boolean {
     return this.getAttribute(name) !== null;
@@ -795,6 +943,33 @@ export class BlitzElement extends BlitzNode {
   }
   set innerHTML(html: string) {
     blitzNodeSetInnerHtml(this.handle, html);
+    emitMutation(MUTATION_CHILD_LIST, this.handle, this.doc);
+  }
+  /** Minimal outerHTML: tag name + innerHTML (C ABI has no attribute enumeration yet). */
+  get outerHTML(): string {
+    return "<" + this.tagName.toLowerCase() + ">" + this.innerHTML +
+      "</" + this.tagName.toLowerCase() + ">";
+  }
+
+  matches(selector: string): boolean {
+    return matchesSelector(this, selector);
+  }
+  closest(selector: string): BlitzElement | null {
+    let cur: BlitzNode | null = this;
+    while (cur !== null) {
+      if (cur instanceof BlitzElement && matchesSelector(cur, selector)) return cur;
+      cur = cur.parentNode;
+    }
+    return null;
+  }
+  querySelector(selector: string): BlitzElement | null {
+    const all = this.querySelectorAll(selector);
+    return all.length > 0 ? all[0] : null;
+  }
+  querySelectorAll(selector: string): BlitzElement[] {
+    const result: BlitzElement[] = [];
+    collectMatches(this, selector, result);
+    return result;
   }
 
   append(...children: (BlitzNode | string)[]): void {
@@ -819,55 +994,94 @@ export class BlitzElement extends BlitzNode {
     }
   }
 
-  addEventListener(type: string, listener: EventListener): void {
+  addEventListener(
+    type: string,
+    listener: EventListener,
+    options?: boolean | AddEventListenerOptions,
+  ): void {
+    const capture = typeof options === "boolean"
+      ? options
+      : options !== undefined && options.capture === true;
+    const once = typeof options !== "boolean" && options !== undefined && options.once === true;
+    const passive = typeof options !== "boolean" && options !== undefined && options.passive === true;
     const map = listenerMap(this.doc);
-    const key = listenerKey(this.handle, type);
+    const key = listenerKey(this.handle, type, capture);
     let list = map.get(key);
     if (list === undefined) {
       list = [];
       map.set(key, list);
       const handle = this.handle;
       const doc = this.doc;
-      blitzNodeAddEventListener(
+      blitzNodeAddEventListenerEx(
         this.handle,
         type,
-        (eventDoc, target, name, x, y, keyCode, mods) => {
+        (eventDoc, target, current, name, x, y, keyCode, mods, phase, button, deltaX, deltaY) => {
           const ev = new BlitzEvent(
             name,
             wrap(target, eventDoc),
-            new BlitzElement(handle, doc),
+            wrap(current, eventDoc),
             x,
             y,
             keyCode,
             mods,
           );
-          const current = listenerMap(doc).get(listenerKey(handle, name));
-          if (current !== undefined) {
-            for (let i = 0; i < current.length; i++) current[i](ev);
+          ev.code = keyCode;
+          ev.button = button;
+          ev.deltaX = deltaX;
+          ev.deltaY = deltaY;
+          ev.eventPhase = phase;
+          const entryKey = listenerKey(handle, name, capture);
+          const currentList = listenerMap(doc).get(entryKey);
+          if (currentList !== undefined) {
+            const snapshot = currentList.slice();
+            for (let i = 0; i < snapshot.length; i++) {
+              const entry = snapshot[i];
+              if (entry.once) {
+                const kept: ListenerEntry[] = [];
+                const live = listenerMap(doc).get(entryKey);
+                if (live !== undefined) {
+                  for (let j = 0; j < live.length; j++) {
+                    if (live[j] !== entry) kept.push(live[j]);
+                  }
+                  listenerMap(doc).set(entryKey, kept);
+                }
+              }
+              entry.listener(ev);
+              if (ev.immediateStopped) break;
+            }
           }
+          return ev.dispatchFlags();
         },
+        capture ? 1 : 0,
       );
     }
-    list.push(listener);
+    list.push({ listener, once, passive });
   }
 
-  removeEventListener(type: string, listener?: EventListener): void {
+  removeEventListener(
+    type: string,
+    listener?: EventListener,
+    options?: boolean | AddEventListenerOptions,
+  ): void {
+    const capture = typeof options === "boolean"
+      ? options
+      : options !== undefined && options.capture === true;
     const map = listenerMap(this.doc);
-    const key = listenerKey(this.handle, type);
+    const key = listenerKey(this.handle, type, capture);
     const list = map.get(key);
     if (list === undefined) return;
     if (listener === undefined) {
       map.delete(key);
-      blitzNodeRemoveEventListener(this.handle, type);
+      blitzNodeRemoveEventListenerEx(this.handle, type, capture ? 1 : 0);
       return;
     }
-    const kept: EventListener[] = [];
+    const kept: ListenerEntry[] = [];
     for (let i = 0; i < list.length; i++) {
-      if (list[i] !== listener) kept.push(list[i]);
+      if (list[i].listener !== listener) kept.push(list[i]);
     }
     if (kept.length === 0) {
       map.delete(key);
-      blitzNodeRemoveEventListener(this.handle, type);
+      blitzNodeRemoveEventListenerEx(this.handle, type, capture ? 1 : 0);
     } else {
       map.set(key, kept);
     }
@@ -1348,38 +1562,96 @@ function withStylesheet(html: string, css: string): string {
   return style + html;
 }
 
-/** Match one or more simple selectors (`tag`, `#id`, `.class`, or combinations). */
-function matchesSimpleSelector(el: BlitzElement, groups: string[]): boolean {
-  for (let i = 0; i < groups.length; i++) {
-    const raw = groups[i].trim();
-    if (raw.length === 0) continue;
-    let tag = "";
-    let id = "";
-    const classes: string[] = [];
-    let j = 0;
-    while (j < raw.length) {
-      const ch = raw.charAt(j);
-      if (ch === "#" || ch === ".") {
-        let k = j + 1;
-        while (k < raw.length && raw.charAt(k) !== "#" && raw.charAt(k) !== ".") k++;
-        const name = raw.substring(j + 1, k);
-        if (ch === "#") id = name;
-        else classes.push(name);
-        j = k;
+interface AttributeSelector {
+  name: string;
+  value: string | null;
+}
+
+/** Match a single compound selector (`*`, `tag`, `#id`, `.class`, `[attr]`, `[attr=value]`). */
+function matchesSelectorGroup(el: BlitzElement, raw: string): boolean {
+  const group = raw.trim();
+  if (group.length === 0) return false;
+  let tag = "";
+  let id = "";
+  let universal = false;
+  const classes: string[] = [];
+  const attrs: AttributeSelector[] = [];
+  let j = 0;
+  while (j < group.length) {
+    const ch = group.charAt(j);
+    if (ch === "[") {
+      const end = group.indexOf("]", j + 1);
+      if (end < 0) return false;
+      const inner = group.substring(j + 1, end);
+      const eq = inner.indexOf("=");
+      let name: string;
+      let value: string | null = null;
+      if (eq >= 0) {
+        name = inner.substring(0, eq).trim();
+        value = inner.substring(eq + 1).trim();
+        if (value.length >= 2 &&
+          ((value.charAt(0) === "\"" && value.charAt(value.length - 1) === "\"") ||
+            (value.charAt(0) === "'" && value.charAt(value.length - 1) === "'"))) {
+          value = value.substring(1, value.length - 1);
+        }
       } else {
-        tag += ch;
-        j++;
+        name = inner.trim();
       }
+      attrs.push({ name, value });
+      j = end + 1;
+    } else if (ch === "#" || ch === ".") {
+      let k = j + 1;
+      while (k < group.length) {
+        const c = group.charAt(k);
+        if (c === "#" || c === "." || c === "[") break;
+        k++;
+      }
+      const name = group.substring(j + 1, k);
+      if (ch === "#") id = name;
+      else classes.push(name);
+      j = k;
+    } else if (ch === "*") {
+      universal = true;
+      j++;
+    } else {
+      tag += ch;
+      j++;
     }
-    if (tag.length > 0 && el.tagName.toUpperCase() !== tag.toUpperCase()) continue;
-    if (id.length > 0 && el.id !== id) continue;
-    let ok = true;
-    for (let c = 0; c < classes.length; c++) {
-      if (!el.classList.contains(classes[c])) ok = false;
-    }
-    if (ok) return true;
+  }
+  if (tag.length > 0 && el.tagName.toUpperCase() !== tag.toUpperCase()) return false;
+  if (universal && tag.length > 0) return false;
+  if (id.length > 0 && el.id !== id) return false;
+  for (let c = 0; c < classes.length; c++) {
+    if (!el.classList.contains(classes[c])) return false;
+  }
+  for (let a = 0; a < attrs.length; a++) {
+    const actual = el.getAttribute(attrs[a].name);
+    if (attrs[a].value === null) {
+      if (actual === null) return false;
+    } else if (actual !== attrs[a].value) return false;
+  }
+  return true;
+}
+
+/** Match comma-separated compound selectors. */
+function matchesSelector(el: BlitzElement, selector: string): boolean {
+  const groups = selector.split(",");
+  for (let i = 0; i < groups.length; i++) {
+    if (matchesSelectorGroup(el, groups[i])) return true;
   }
   return false;
+}
+
+/** Depth-first document-order collection of matching descendant elements. */
+function collectMatches(root: BlitzNode, selector: string, result: BlitzElement[]): void {
+  const children = root.childNodes;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (child instanceof BlitzElement) {
+      if (matchesSelector(child, selector)) result.push(child);
+      collectMatches(child, selector, result);
+    }
+  }
 }
 
 export class BlitzDocument {
@@ -1471,27 +1743,19 @@ export class BlitzDocument {
 
   getElementById(id: string): BlitzElement | null {
     const handle = blitzDocumentGetElementById(this.handle, id);
-    return handle === 0 ? null : new BlitzElement(handle, this.handle);
+    return handle === 0 ? null : wrap(handle, this.handle) as BlitzElement;
   }
 
-  /** Find the first element matching simple selectors (`tag`, `#id`, `.class`, comma-separated). */
+  /** Find the first element matching compound selectors (`tag`, `#id`, `.class`, `[attr]`, comma-separated). */
   querySelector(selector: string): BlitzElement | null {
-    const groups = selector.split(",");
-    return this.querySelectorIn(blitzDocumentRoot(this.handle), groups);
+    const all = this.querySelectorAll(selector);
+    return all.length > 0 ? all[0] : null;
   }
-  private querySelectorIn(handle: number, groups: string[]): BlitzElement | null {
-    if (handle === 0) return null;
-    if (blitzNodeIsElement(handle)) {
-      const element = new BlitzElement(handle, this.handle);
-      if (matchesSimpleSelector(element, groups)) return element;
-    }
-    let child = blitzNodeFirstChild(handle);
-    while (child !== 0) {
-      const hit = this.querySelectorIn(child, groups);
-      if (hit !== null) return hit;
-      child = blitzNodeNextSibling(child);
-    }
-    return null;
+  querySelectorAll(selector: string): BlitzElement[] {
+    const result: BlitzElement[] = [];
+    const root = wrap(blitzDocumentRoot(this.handle), this.handle);
+    if (root !== null) collectMatches(root, selector, result);
+    return result;
   }
 
   setViewport(width: number, height: number, scale: number = 1.0): void {
@@ -1516,6 +1780,28 @@ export class BlitzDocument {
   dispatchPointer(kind: number, x: number, y: number, button: number = 0, modifiers: number = 0): void {
     blitzDocumentDispatchPointer(this.handle, kind, x, y, button, modifiers);
   }
+  /** Dispatch a wheel event in CSS pixels to drive scrolling and wheel listeners. */
+  dispatchWheel(x: number, y: number, deltaX: number, deltaY: number, modifiers: number = 0): void {
+    blitzDocumentDispatchWheel(this.handle, x, y, deltaX, deltaY, modifiers);
+  }
+  /** Commit text to the focused input, generating `input`/`change` events. */
+  dispatchTextInput(text: string): void {
+    blitzDocumentDispatchTextInput(this.handle, text);
+  }
+  /** Dispatch a key-down/up event (code is a Unicode code point or key code). */
+  dispatchKey(code: number, pressed: boolean, modifiers: number = 0): void {
+    if (pressed) blitzDocumentDispatchKeyDown(this.handle, code, modifiers);
+    else blitzDocumentDispatchKeyUp(this.handle, code, modifiers);
+  }
+  /** Move focus to the next/previous focusable element and return it. */
+  focusNext(reverse: boolean = false): BlitzElement | null {
+    const handle = blitzDocumentFocusNext(this.handle, reverse ? 1 : 0);
+    return handle === 0 ? null : wrap(handle, this.handle) as BlitzElement;
+  }
+  get activeElement(): BlitzElement | null {
+    const handle = blitzDocumentGetActiveElement(this.handle);
+    return handle === 0 ? null : wrap(handle, this.handle) as BlitzElement;
+  }
   destroy(): void {
     const eng = this.window.ownedEngine;
     clearDocumentState(this.handle, this.engine);
@@ -1538,6 +1824,7 @@ export function createDocument(options: DocumentOptions = {}): BlitzDocument {
     options.html !== undefined ? options.html : DEFAULT_HTML,
     options.css !== undefined ? options.css : "",
   );
+  ensureResourceCallback(eng);
   const handle = blitzDocumentFromHtml(eng, html);
   if (handle === 0) throw new Error("failed to parse HTML");
   const doc = new BlitzDocument(

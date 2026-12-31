@@ -29,6 +29,7 @@ mod canvas;
 mod document;
 mod events;
 mod frame;
+mod net;
 mod node;
 mod state;
 mod window;
@@ -37,6 +38,7 @@ pub use abi::{BINDINGS, STATIC_LIB_RELATIVE, c_header, ffi_manifest, typescript_
 pub use canvas::*;
 pub use document::*;
 pub use frame::*;
+pub use net::*;
 pub use node::*;
 
 use std::ffi::c_void;

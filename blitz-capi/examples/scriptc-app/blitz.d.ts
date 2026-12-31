@@ -3,13 +3,15 @@
 
 type blitz_event_callback = (arg0: number, arg1: number, arg2: number, arg3: string, arg4: number, arg5: number, arg6: number, arg7: number) => void;
 
-type blitz_listener_callback = (arg0: number, arg1: number, arg2: string, arg3: number, arg4: number, arg5: number, arg6: number) => void;
+type blitz_listener_callback = (arg0: number, arg1: number, arg2: number, arg3: string, arg4: number, arg5: number, arg6: number, arg7: number, arg8: number, arg9: number, arg10: number, arg11: number) => number;
 
 type blitz_log_callback = (arg0: string) => void;
 
 type blitz_redraw_callback = (arg0: number) => void;
 
 type blitz_animation_frame_callback = (arg0: number, arg1: number) => void;
+
+type blitz_resource_callback = (arg0: string, arg1: number) => void;
 
 /** Return the C ABI version (1). */
 declare function blitzAbiVersion(): number;
@@ -25,6 +27,14 @@ declare function blitzSetLogCallback(a: number, callback: blitz_log_callback): v
 declare function blitzSetRedrawCallback(a: number, callback: blitz_redraw_callback): void;
 /** Register the retained animation-frame callback. */
 declare function blitzSetAnimationFrameCallback(a: number, callback: blitz_animation_frame_callback): void;
+/** Register the retained resource-request callback for `engine`. */
+declare function blitzSetResourceCallback(a: number, callback: blitz_resource_callback): void;
+/** Deliver bytes for a pending resource request. */
+declare function blitzDocumentProvideResource(a: number, b: number, c: Uint8Array): void;
+/** Report a failed resource request. */
+declare function blitzDocumentFailResource(a: number, b: number, c: string): void;
+/** Request a URL through the engine's resource provider. */
+declare function blitzDocumentFetchResource(a: number, b: string): number;
 /** Return monotonic milliseconds since the clock origin. */
 declare function blitzNow(): number;
 /** Parse HTML into a document owned by `engine`. */
@@ -65,6 +75,26 @@ declare function blitzDocumentDispatchKeyDown(a: number, b: number, c: number): 
 declare function blitzDocumentDispatchKeyUp(a: number, b: number, c: number): void;
 /** Dispatch a pointer UI event (kind: 1=down, 2=up, 3=move; x, y, button, modifiers). */
 declare function blitzDocumentDispatchPointer(a: number, b: number, c: number, d: number, e: number, f: number): void;
+/** Dispatch a wheel UI event (x, y, delta_x, delta_y, modifiers). */
+declare function blitzDocumentDispatchWheel(a: number, b: number, c: number, d: number, e: number, f: number): void;
+/** Commit text to the focused form control (IME input). */
+declare function blitzDocumentDispatchTextInput(a: number, b: string): void;
+/** Return the currently focused node handle, or 0. */
+declare function blitzDocumentGetActiveElement(a: number): number;
+/** Focus `node` in `doc`; returns true when the focus changed. */
+declare function blitzDocumentSetFocus(a: number, b: number): boolean;
+/** Blur the currently focused element. */
+declare function blitzDocumentBlur(a: number): void;
+/** Move focus to the next focusable node (reverse=1 moves backwards). */
+declare function blitzDocumentFocusNext(a: number, b: number): number;
+/** Write a form control's value into `out`. */
+declare function blitzNodeGetValue(a: number, b: Uint8Array): number;
+/** Set a form control's value. */
+declare function blitzNodeSetValue(a: number, b: string): void;
+/** Return whether a checkbox or radio input is checked. */
+declare function blitzNodeGetChecked(a: number): boolean;
+/** Set a checkbox or radio input's checkedness. */
+declare function blitzNodeSetChecked(a: number, b: boolean): void;
 /** Write the document URL into `out`. */
 declare function blitzDocumentUrl(a: number, b: Uint8Array): number;
 /** Set the viewport scroll offset in CSS pixels. */
@@ -149,6 +179,10 @@ declare function blitzNodeIsText(a: number): boolean;
 declare function blitzNodeAddEventListener(a: number, b: string, callback: blitz_listener_callback): void;
 /** Remove the retained DOM event listener registered on `node` for `event`. */
 declare function blitzNodeRemoveEventListener(a: number, b: string): void;
+/** Register a retained DOM event listener with capture flag (0=bubble, 1=capture). */
+declare function blitzNodeAddEventListenerEx(a: number, b: string, callback: blitz_listener_callback, c: number): void;
+/** Remove retained DOM event listeners on `node` for `event` in the given phase (0=bubble, 1=capture). */
+declare function blitzNodeRemoveEventListenerEx(a: number, b: string, c: number): void;
 /** Create a Canvas 2D surface. */
 declare function blitzCanvasCreate(a: number, b: number): number;
 /** Destroy a Canvas 2D surface. */

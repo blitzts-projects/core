@@ -254,15 +254,21 @@ static DYNAMIC_CLICKS: AtomicUsize = AtomicUsize::new(0);
 extern "C" fn on_dynamic_click(
     _doc: u32,
     _target: u32,
+    _current: u32,
     _name: *const u8,
     _len: usize,
     _x: f32,
     _y: f32,
     _key: u32,
     _mods: u32,
+    _phase: u32,
+    _button: u32,
+    _delta_x: f32,
+    _delta_y: f32,
     _ctx: *mut c_void,
-) {
+) -> u32 {
     DYNAMIC_CLICKS.fetch_add(1, Ordering::SeqCst);
+    0
 }
 
 #[test]

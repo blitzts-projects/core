@@ -24,6 +24,7 @@ pub enum CallbackId {
     Log,
     Redraw,
     AnimationFrame,
+    Resource,
 }
 
 impl CallbackId {
@@ -34,6 +35,7 @@ impl CallbackId {
             Self::Log => "log",
             Self::Redraw => "redraw",
             Self::AnimationFrame => "animation_frame",
+            Self::Resource => "resource",
         }
     }
 
@@ -44,6 +46,7 @@ impl CallbackId {
             Self::Log => "blitz_log_callback",
             Self::Redraw => "blitz_redraw_callback",
             Self::AnimationFrame => "blitz_animation_frame_callback",
+            Self::Resource => "blitz_resource_callback",
         }
     }
 
@@ -63,18 +66,38 @@ impl CallbackId {
             Self::Listener => &[
                 AbiType::U32,
                 AbiType::U32,
+                AbiType::U32,
                 AbiType::String,
                 AbiType::F32,
                 AbiType::F32,
                 AbiType::U32,
                 AbiType::U32,
+                AbiType::U32,
+                AbiType::U32,
+                AbiType::F32,
+                AbiType::F32,
             ],
             Self::Log => &[AbiType::String],
             Self::Redraw => &[AbiType::U32],
             Self::AnimationFrame => &[AbiType::U32, AbiType::F64],
+            Self::Resource => &[AbiType::String, AbiType::U32],
+        }
+    }
+
+    /// Return type of the callback itself. Listener callbacks return a bitmask
+    /// of `EVENT_FLAG_*` bits (stop propagation / prevent default).
+    pub const fn returns(self) -> AbiType {
+        match self {
+            Self::Listener => AbiType::U32,
+            _ => AbiType::Void,
         }
     }
 }
+
+/// Flags a scriptc DOM listener callback may return to the C event dispatcher.
+pub const EVENT_FLAG_STOP_PROPAGATION: u32 = 1;
+pub const EVENT_FLAG_STOP_IMMEDIATE: u32 = 2;
+pub const EVENT_FLAG_PREVENT_DEFAULT: u32 = 4;
 
 /// ABI classes supported by scriptc's Native FFI (format 6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,6 +206,10 @@ bindings! {
     "Register the retained log callback."; blitzSetLogCallback / blitz_set_log_callback (V(T::U32), Cb(CallbackId::Log), Ctx(CallbackId::Log)) -> Void;
     "Register the retained redraw-request callback."; blitzSetRedrawCallback / blitz_set_redraw_callback (V(T::U32), Cb(CallbackId::Redraw), Ctx(CallbackId::Redraw)) -> Void;
     "Register the retained animation-frame callback."; blitzSetAnimationFrameCallback / blitz_set_animation_frame_callback (V(T::U32), Cb(CallbackId::AnimationFrame), Ctx(CallbackId::AnimationFrame)) -> Void;
+    "Register the retained resource-request callback for `engine`."; blitzSetResourceCallback / blitz_set_resource_callback (V(T::U32), Cb(CallbackId::Resource), Ctx(CallbackId::Resource)) -> Void;
+    "Deliver bytes for a pending resource request."; blitzDocumentProvideResource / blitz_document_provide_resource (V(T::U32), V(T::U32), V(T::MutBytes)) -> Void;
+    "Report a failed resource request."; blitzDocumentFailResource / blitz_document_fail_resource (V(T::U32), V(T::U32), V(T::String)) -> Void;
+    "Request a URL through the engine's resource provider."; blitzDocumentFetchResource / blitz_document_fetch_resource (V(T::U32), V(T::String)) -> U32;
     "Return monotonic milliseconds since the clock origin."; blitzNow / blitz_now () -> F64;
 
     "Parse HTML into a document owned by `engine`."; blitzDocumentFromHtml / blitz_document_from_html (V(T::U32), V(T::String)) -> U32;
@@ -204,6 +231,16 @@ bindings! {
     "Dispatch a key-down UI event (key code, modifier bitmask)."; blitzDocumentDispatchKeyDown / blitz_document_dispatch_key_down (V(T::U32), V(T::U32), V(T::U32)) -> Void;
     "Dispatch a key-up UI event (key code, modifier bitmask)."; blitzDocumentDispatchKeyUp / blitz_document_dispatch_key_up (V(T::U32), V(T::U32), V(T::U32)) -> Void;
     "Dispatch a pointer UI event (kind: 1=down, 2=up, 3=move; x, y, button, modifiers)."; blitzDocumentDispatchPointer / blitz_document_dispatch_pointer (V(T::U32), V(T::U32), V(T::F32), V(T::F32), V(T::U32), V(T::U32)) -> Void;
+    "Dispatch a wheel UI event (x, y, delta_x, delta_y, modifiers)."; blitzDocumentDispatchWheel / blitz_document_dispatch_wheel (V(T::U32), V(T::F32), V(T::F32), V(T::F32), V(T::F32), V(T::U32)) -> Void;
+    "Commit text to the focused form control (IME input)."; blitzDocumentDispatchTextInput / blitz_document_dispatch_text_input (V(T::U32), V(T::String)) -> Void;
+    "Return the currently focused node handle, or 0."; blitzDocumentGetActiveElement / blitz_document_get_active_element (V(T::U32)) -> U32;
+    "Focus `node` in `doc`; returns true when the focus changed."; blitzDocumentSetFocus / blitz_document_set_focus (V(T::U32), V(T::U32)) -> Bool;
+    "Blur the currently focused element."; blitzDocumentBlur / blitz_document_blur (V(T::U32)) -> Void;
+    "Move focus to the next focusable node (reverse=1 moves backwards)."; blitzDocumentFocusNext / blitz_document_focus_next (V(T::U32), V(T::U32)) -> U32;
+    "Write a form control's value into `out`."; blitzNodeGetValue / blitz_node_get_value (V(T::U32), V(T::MutBytes)) -> I32;
+    "Set a form control's value."; blitzNodeSetValue / blitz_node_set_value (V(T::U32), V(T::String)) -> Void;
+    "Return whether a checkbox or radio input is checked."; blitzNodeGetChecked / blitz_node_get_checked (V(T::U32)) -> Bool;
+    "Set a checkbox or radio input's checkedness."; blitzNodeSetChecked / blitz_node_set_checked (V(T::U32), V(T::Bool)) -> Void;
     "Write the document URL into `out`."; blitzDocumentUrl / blitz_document_url (V(T::U32), V(T::MutBytes)) -> I32;
     "Set the viewport scroll offset in CSS pixels."; blitzDocumentScroll / blitz_document_scroll (V(T::U32), V(T::F64), V(T::F64)) -> Void;
     "Write viewport scroll [x, y] as 2 f64 into `out`."; blitzDocumentScrollOffset / blitz_document_scroll_offset (V(T::U32), V(T::MutBytes)) -> Bool;
@@ -248,6 +285,8 @@ bindings! {
     "Return true if the node is a text node."; blitzNodeIsText / blitz_node_is_text (V(T::U32)) -> Bool;
     "Register a retained DOM event listener on `node` for `event`."; blitzNodeAddEventListener / blitz_node_add_event_listener (V(T::U32), V(T::String), Cb(CallbackId::Listener), Ctx(CallbackId::Listener)) -> Void;
     "Remove the retained DOM event listener registered on `node` for `event`."; blitzNodeRemoveEventListener / blitz_node_remove_event_listener (V(T::U32), V(T::String)) -> Void;
+    "Register a retained DOM event listener with capture flag (0=bubble, 1=capture)."; blitzNodeAddEventListenerEx / blitz_node_add_event_listener_ex (V(T::U32), V(T::String), Cb(CallbackId::Listener), Ctx(CallbackId::Listener), V(T::U32)) -> Void;
+    "Remove retained DOM event listeners on `node` for `event` in the given phase (0=bubble, 1=capture)."; blitzNodeRemoveEventListenerEx / blitz_node_remove_event_listener_ex (V(T::U32), V(T::String), V(T::U32)) -> Void;
 
     // --- Canvas 2D ---
     "Create a Canvas 2D surface."; blitzCanvasCreate / blitz_canvas_create (V(T::U32), V(T::U32)) -> U32;
@@ -389,7 +428,7 @@ pub fn ffi_manifest(libraries: &[String], system_libraries: &[String]) -> String
                             "callback": {
                                 "id": id.as_str(),
                                 "params": list,
-                                "returns": "void",
+                                "returns": id.returns().as_str(),
                                 "lifetime": "retained"
                             }
                         })
@@ -427,6 +466,7 @@ pub fn typescript_declarations() -> String {
         CallbackId::Log,
         CallbackId::Redraw,
         CallbackId::AnimationFrame,
+        CallbackId::Resource,
     ] {
         let params: Vec<String> = id
             .params()
@@ -435,7 +475,11 @@ pub fn typescript_declarations() -> String {
             .map(|(i, ty)| format!("arg{i}: {}", ty.ts_type()))
             .collect();
         let params = params.join(", ");
-        out.push_str(&format!("type {} = ({params}) => void;\n\n", id.c_type()));
+        out.push_str(&format!(
+            "type {} = ({params}) => {};\n\n",
+            id.c_type(),
+            id.returns().ts_type()
+        ));
     }
     for b in BINDINGS {
         let mut names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"].iter();
@@ -483,6 +527,7 @@ pub fn c_header() -> String {
         CallbackId::Log,
         CallbackId::Redraw,
         CallbackId::AnimationFrame,
+        CallbackId::Resource,
     ] {
         let mut params: Vec<String> = id
             .params()
@@ -492,7 +537,8 @@ pub fn c_header() -> String {
             .collect();
         params.push("void *ctx".to_string());
         out.push_str(&format!(
-            "typedef void (*{})( {} );\n",
+            "typedef {} (*{})( {} );\n",
+            id.returns().c_type(),
             id.c_type(),
             params.join(", ")
         ));

@@ -13,10 +13,11 @@ extern "C" {
 #define BLITZ_ABI_VERSION 2
 
 typedef void (*blitz_event_callback)( uint32_t arg0, uint32_t arg1, uint32_t arg2, const uint8_t *arg3_ptr, size_t arg3_len, float arg4, float arg5, uint32_t arg6, uint32_t arg7, void *ctx );
-typedef void (*blitz_listener_callback)( uint32_t arg0, uint32_t arg1, const uint8_t *arg2_ptr, size_t arg2_len, float arg3, float arg4, uint32_t arg5, uint32_t arg6, void *ctx );
+typedef uint32_t (*blitz_listener_callback)( uint32_t arg0, uint32_t arg1, uint32_t arg2, const uint8_t *arg3_ptr, size_t arg3_len, float arg4, float arg5, uint32_t arg6, uint32_t arg7, uint32_t arg8, uint32_t arg9, float arg10, float arg11, void *ctx );
 typedef void (*blitz_log_callback)( const uint8_t *arg0_ptr, size_t arg0_len, void *ctx );
 typedef void (*blitz_redraw_callback)( uint32_t arg0, void *ctx );
 typedef void (*blitz_animation_frame_callback)( uint32_t arg0, double arg1, void *ctx );
+typedef void (*blitz_resource_callback)( const uint8_t *arg0_ptr, size_t arg0_len, uint32_t arg1, void *ctx );
 
 uint32_t blitz_abi_version(void);
 uint32_t blitz_engine_create(void);
@@ -25,6 +26,10 @@ void blitz_set_event_callback(uint32_t a, blitz_event_callback callback, void *c
 void blitz_set_log_callback(uint32_t a, blitz_log_callback callback, void *ctx);
 void blitz_set_redraw_callback(uint32_t a, blitz_redraw_callback callback, void *ctx);
 void blitz_set_animation_frame_callback(uint32_t a, blitz_animation_frame_callback callback, void *ctx);
+void blitz_set_resource_callback(uint32_t a, blitz_resource_callback callback, void *ctx);
+void blitz_document_provide_resource(uint32_t a, uint32_t b, uint8_t *c_ptr, size_t c_len);
+void blitz_document_fail_resource(uint32_t a, uint32_t b, const uint8_t *c_ptr, size_t c_len);
+uint32_t blitz_document_fetch_resource(uint32_t a, const uint8_t *b_ptr, size_t b_len);
 double blitz_now(void);
 uint32_t blitz_document_from_html(uint32_t a, const uint8_t *b_ptr, size_t b_len);
 uint32_t blitz_document_from_xml(uint32_t a, const uint8_t *b_ptr, size_t b_len);
@@ -45,6 +50,16 @@ void blitz_document_synthesize_click(uint32_t a, uint32_t b);
 void blitz_document_dispatch_key_down(uint32_t a, uint32_t b, uint32_t c);
 void blitz_document_dispatch_key_up(uint32_t a, uint32_t b, uint32_t c);
 void blitz_document_dispatch_pointer(uint32_t a, uint32_t b, float c, float d, uint32_t e, uint32_t f);
+void blitz_document_dispatch_wheel(uint32_t a, float b, float c, float d, float e, uint32_t f);
+void blitz_document_dispatch_text_input(uint32_t a, const uint8_t *b_ptr, size_t b_len);
+uint32_t blitz_document_get_active_element(uint32_t a);
+bool blitz_document_set_focus(uint32_t a, uint32_t b);
+void blitz_document_blur(uint32_t a);
+uint32_t blitz_document_focus_next(uint32_t a, uint32_t b);
+int32_t blitz_node_get_value(uint32_t a, uint8_t *b_ptr, size_t b_len);
+void blitz_node_set_value(uint32_t a, const uint8_t *b_ptr, size_t b_len);
+bool blitz_node_get_checked(uint32_t a);
+void blitz_node_set_checked(uint32_t a, bool b);
 int32_t blitz_document_url(uint32_t a, uint8_t *b_ptr, size_t b_len);
 void blitz_document_scroll(uint32_t a, double b, double c);
 bool blitz_document_scroll_offset(uint32_t a, uint8_t *b_ptr, size_t b_len);
@@ -87,6 +102,8 @@ bool blitz_node_is_element(uint32_t a);
 bool blitz_node_is_text(uint32_t a);
 void blitz_node_add_event_listener(uint32_t a, const uint8_t *b_ptr, size_t b_len, blitz_listener_callback callback, void *ctx);
 void blitz_node_remove_event_listener(uint32_t a, const uint8_t *b_ptr, size_t b_len);
+void blitz_node_add_event_listener_ex(uint32_t a, const uint8_t *b_ptr, size_t b_len, blitz_listener_callback callback, void *ctx, uint32_t c);
+void blitz_node_remove_event_listener_ex(uint32_t a, const uint8_t *b_ptr, size_t b_len, uint32_t c);
 uint32_t blitz_canvas_create(uint32_t a, uint32_t b);
 void blitz_canvas_destroy(uint32_t a);
 uint32_t blitz_canvas_get_width(uint32_t a);

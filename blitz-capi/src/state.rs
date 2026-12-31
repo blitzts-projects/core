@@ -23,12 +23,30 @@ pub const ERR_RENDER_FAILED: i32 = -4;
 
 pub type EventFn =
     extern "C" fn(Handle, Handle, Handle, *const u8, usize, f32, f32, u32, u32, *mut c_void);
-pub type ListenerFn =
-    extern "C" fn(Handle, Handle, *const u8, usize, f32, f32, u32, u32, *mut c_void);
+/// `(doc, target, current_target, name, name_len, x, y, key, modifiers, phase,
+///  button, delta_x, delta_y, ctx) -> flags`.
+pub type ListenerFn = extern "C" fn(
+    Handle,
+    Handle,
+    Handle,
+    *const u8,
+    usize,
+    f32,
+    f32,
+    u32,
+    u32,
+    u32,
+    u32,
+    f32,
+    f32,
+    *mut c_void,
+) -> u32;
 pub type LogFn = extern "C" fn(*const u8, usize, *mut c_void);
 pub type RedrawFn = extern "C" fn(Handle, *mut c_void);
 /// `(request id, DOMHighResTimeStamp in ms, ctx)`.
 pub type AnimationFrameFn = extern "C" fn(Handle, f64, *mut c_void);
+/// `(url, url_len, request id, ctx)` — emitted when Blitz needs a resource.
+pub type ResourceFn = extern "C" fn(*const u8, usize, Handle, *mut c_void);
 
 std::thread_local! {
     static CLOCK_ORIGIN: Instant = Instant::now();
@@ -97,8 +115,9 @@ pub struct DocumentState {
     pub doc: BaseDocument,
     pub nodes: NodeMap,
     pub url: Option<String>,
-    /// `(node handle, event name)` → registered scriptc listener.
-    pub listeners: HashMap<(Handle, String), Callback<ListenerFn>>,
+    /// `(node handle, event name, capture)` → registered scriptc listener.
+    /// One retained callback per phase; scriptc dispatches its own listener list.
+    pub listeners: HashMap<(Handle, String, bool), Callback<ListenerFn>>,
 }
 
 impl DocumentState {
@@ -130,6 +149,7 @@ pub struct Engine {
     pub log_callback: Option<Callback<LogFn>>,
     pub redraw_callback: Option<Callback<RedrawFn>>,
     pub animation_frame_callback: Option<Callback<AnimationFrameFn>>,
+    pub resource_callback: Option<Callback<ResourceFn>>,
     pub pending_redraw: bool,
     pub pending_events: Vec<QueuedEvent>,
     /// rAF requests queued for the next frame, in registration order.
@@ -148,6 +168,7 @@ impl Engine {
             log_callback: None,
             redraw_callback: None,
             animation_frame_callback: None,
+            resource_callback: None,
             pending_redraw: false,
             pending_events: Vec::new(),
             raf_pending: Vec::new(),
@@ -159,12 +180,6 @@ impl Engine {
 
     pub fn event_callback(&self) -> Option<Callback<EventFn>> {
         self.event_callback
-    }
-
-    pub fn insert_doc(&mut self, state: DocumentState) -> Handle {
-        let handle = next_doc_handle();
-        self.docs.insert(handle, state);
-        handle
     }
 
     pub fn request_animation_frame(&mut self) -> Handle {
@@ -236,6 +251,9 @@ pub struct State {
     pub next_gradient: Handle,
     pub next_path: Handle,
     pub next_pattern: Handle,
+    pub next_resource: Handle,
+    /// Blitz `NetHandler`s awaiting bytes from the scriptc host: `(doc, url, handler)`.
+    pub pending_resources: HashMap<Handle, (Handle, String, Box<dyn blitz_traits::net::NetHandler>)>,
 }
 
 impl State {

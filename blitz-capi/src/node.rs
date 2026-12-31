@@ -180,6 +180,22 @@ c_fn! {
             let mut mutr = ds.doc.mutate();
             mutr.set_attribute(id, QualName::new(None, ns!(), LocalName::from(name)), value);
             mutr.flush();
+            drop(mutr);
+            // Keep form control state in sync when React/Vue set `value` or
+            // `checked` through the generic setAttribute path.
+            if name == "value" || name == "checked" {
+                if let Some(n) = ds.doc.get_node_mut(id) {
+                    if let Some(el) = n.data.downcast_element_mut() {
+                        if name == "value" {
+                            if let Some(input) = el.text_input_data_mut() {
+                                input.editor.set_text(value);
+                            }
+                        } else if el.checkbox_input_checked().is_some() {
+                            el.set_checkbox_input_checked(true);
+                        }
+                    }
+                }
+            }
             Some(())
         });
     }
@@ -199,6 +215,16 @@ c_fn! {
                 QualName::new(None, ns!(), LocalName::from(name)),
             );
             mutr.flush();
+            drop(mutr);
+            if name == "checked" {
+                if let Some(n) = ds.doc.get_node_mut(id) {
+                    if let Some(el) = n.data.downcast_element_mut() {
+                        if el.checkbox_input_checked().is_some() {
+                            el.set_checkbox_input_checked(false);
+                        }
+                    }
+                }
+            }
             Some(())
         });
     }
@@ -519,13 +545,27 @@ c_fn! {
 }
 
 c_fn! {
-    /// Register a retained DOM event listener on `node` for `event`.
+    /// Register a retained DOM event listener on `node` for `event` (bubble phase).
     blitz_node_add_event_listener(
         node: Handle,
         event_ptr: *const u8,
         event_len: usize,
-        func: Option<extern "C" fn(Handle, Handle, *const u8, usize, f32, f32, u32, u32, *mut c_void)>,
+        func: Option<ListenerFn>,
         ctx: *mut c_void,
+    ) -> () {
+        blitz_node_add_event_listener_ex(node, event_ptr, event_len, func, ctx, 0);
+    }
+}
+
+c_fn! {
+    /// Register a retained DOM event listener with capture flag (0=bubble, 1=capture).
+    blitz_node_add_event_listener_ex(
+        node: Handle,
+        event_ptr: *const u8,
+        event_len: usize,
+        func: Option<ListenerFn>,
+        ctx: *mut c_void,
+        capture: u32,
     ) -> () {
         let (Some(event), Some(func)) = (
             unsafe { in_str(event_ptr, event_len) },
@@ -538,7 +578,7 @@ c_fn! {
                 for ds in engine.docs.values_mut() {
                     if ds.id(node).is_some() {
                         ds.listeners.insert(
-                            (node, event.to_string()),
+                            (node, event.to_string(), capture != 0),
                             Callback::<ListenerFn> { func, ctx },
                         );
                         return;
@@ -550,15 +590,117 @@ c_fn! {
 }
 
 c_fn! {
-    /// Remove the retained DOM event listener registered on `node` for `event`.
+    /// Remove the retained DOM event listeners registered on `node` for `event`.
     blitz_node_remove_event_listener(node: Handle, event_ptr: *const u8, event_len: usize) -> () {
+        blitz_node_remove_event_listener_ex(node, event_ptr, event_len, 0);
+        blitz_node_remove_event_listener_ex(node, event_ptr, event_len, 1);
+    }
+}
+
+c_fn! {
+    /// Remove retained DOM event listeners on `node` for `event` in one phase
+    /// (0=bubble, 1=capture).
+    blitz_node_remove_event_listener_ex(
+        node: Handle,
+        event_ptr: *const u8,
+        event_len: usize,
+        capture: u32,
+    ) -> () {
         let Some(event) = (unsafe { in_str(event_ptr, event_len) }) else {
             return;
         };
         with_state(|s| {
             for engine in s.engines.values_mut() {
                 for ds in engine.docs.values_mut() {
-                    ds.listeners.remove(&(node, event.to_string()));
+                    ds.listeners.remove(&(node, event.to_string(), capture != 0));
+                }
+            }
+        });
+    }
+}
+
+c_fn! {
+    /// Write a form control's current value into `out` (text inputs, textareas,
+    /// and `value` attributes on other elements).
+    blitz_node_get_value(node: Handle, out: *mut u8, cap: usize) -> i32 {
+        let value = find_in_all(|ds| {
+            let id = ds.id(node)?;
+            let n = ds.doc.get_node(id)?;
+            let el = n.data.downcast_element()?;
+            if let Some(input) = el.text_input_data() {
+                return Some(input.editor.raw_text().to_string());
+            }
+            el.attr(local_name!("value")).map(|v| v.to_string())
+        });
+        match value {
+            Some(value) => write_bytes(value.as_bytes(), out, cap),
+            None => ERR_NOT_FOUND,
+        }
+    }
+}
+
+c_fn! {
+    /// Set a form control's value, syncing both the `value` attribute and the
+    /// laid-out text editor when the node is an input/textarea.
+    blitz_node_set_value(node: Handle, value_ptr: *const u8, value_len: usize) -> () {
+        let Some(value) = (unsafe { in_str(value_ptr, value_len) }) else {
+            return;
+        };
+        with_state(|s| {
+            for engine in s.engines.values_mut() {
+                for ds in engine.docs.values_mut() {
+                    let Some(id) = ds.id(node) else { continue };
+                    let mut mutr = ds.doc.mutate();
+                    mutr.set_attribute(
+                        id,
+                        QualName::new(None, ns!(), LocalName::from("value")),
+                        value,
+                    );
+                    mutr.flush();
+                    drop(mutr);
+                    if let Some(n) = ds.doc.get_node_mut(id) {
+                        if let Some(el) = n.data.downcast_element_mut() {
+                            if let Some(input) = el.text_input_data_mut() {
+                                input.editor.set_text(value);
+                            }
+                        }
+                    }
+                    return;
+                }
+            }
+        });
+    }
+}
+
+c_fn! {
+    /// Return whether a checkbox or radio input is checked.
+    blitz_node_get_checked(node: Handle) -> bool {
+        find_in_all(|ds| {
+            let id = ds.id(node)?;
+            let n = ds.doc.get_node(id)?;
+            let el = n.data.downcast_element()?;
+            el.checkbox_input_checked()
+        }).unwrap_or(false)
+    }
+}
+
+c_fn! {
+    /// Set a checkbox or radio input's checkedness.
+    blitz_node_set_checked(node: Handle, checked: bool) -> () {
+        with_state(|s| {
+            for engine in s.engines.values_mut() {
+                for ds in engine.docs.values_mut() {
+                    let Some(id) = ds.id(node) else { continue };
+                    let mut mutr = ds.doc.mutate();
+                    if let Some(n) = mutr.doc.get_node_mut(id) {
+                        if let Some(el) = n.data.downcast_element_mut() {
+                            if el.checkbox_input_checked().is_some() {
+                                el.set_checkbox_input_checked(checked);
+                            }
+                        }
+                    }
+                    mutr.flush();
+                    return;
                 }
             }
         });

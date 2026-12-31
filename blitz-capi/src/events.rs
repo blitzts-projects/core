@@ -4,13 +4,23 @@
 //! delivered to the scriptc closures only after the driver returns and the
 //! document borrow has been released. That makes it safe for a scriptc
 //! listener to call back into any `blitz_*` C ABI function and mutate the DOM.
+//!
+//! Delivery follows the DOM event phases (capture → target → bubble) over the
+//! `node_chain` returned by Blitz. A listener callback returns `EVENT_FLAG_*`
+//! bits so scriptc's `stopPropagation` / `stopImmediatePropagation` /
+//! `preventDefault` control delivery here.
 
 use blitz_dom::{Document, EventDriver, EventHandler};
 use blitz_traits::events::{DomEvent, DomEventData, EventState};
 
+use crate::abi::{EVENT_FLAG_PREVENT_DEFAULT, EVENT_FLAG_STOP_IMMEDIATE, EVENT_FLAG_STOP_PROPAGATION};
 use crate::state::{
     Callback, Engine, EventFn, Handle, ListenerFn, NodeMap, State, emit_redraw, with_state,
 };
+
+const PHASE_CAPTURE: u32 = 1;
+const PHASE_TARGET: u32 = 2;
+const PHASE_BUBBLE: u32 = 3;
 
 #[derive(Clone, Debug)]
 pub struct QueuedEvent {
@@ -23,6 +33,10 @@ pub struct QueuedEvent {
     pub y: f32,
     pub key: u32,
     pub modifiers: u32,
+    pub button: u32,
+    pub delta_x: f32,
+    pub delta_y: f32,
+    pub bubbles: bool,
 }
 
 pub(crate) struct Collector<'a> {
@@ -53,7 +67,7 @@ impl EventHandler for Collector<'_> {
         let Some(target) = self.nodes.node_id_to_handle(event.target) else {
             return;
         };
-        let (x, y, key, modifiers) = event_payload(event);
+        let (x, y, key, modifiers, button, delta_x, delta_y) = event_payload(event);
         self.out.push(QueuedEvent {
             engine: self.engine,
             doc: self.doc,
@@ -64,11 +78,15 @@ impl EventHandler for Collector<'_> {
             y,
             key,
             modifiers,
+            button,
+            delta_x,
+            delta_y,
+            bubbles: event.bubbles,
         });
     }
 }
 
-fn event_payload(event: &DomEvent) -> (f32, f32, u32, u32) {
+fn event_payload(event: &DomEvent) -> (f32, f32, u32, u32, u32, f32, f32) {
     match &event.data {
         DomEventData::Click(p)
         | DomEventData::AuxClick(p)
@@ -88,12 +106,25 @@ fn event_payload(event: &DomEvent) -> (f32, f32, u32, u32) {
         | DomEventData::MouseOut(p)
         | DomEventData::MouseEnter(p)
         | DomEventData::MouseLeave(p) => {
-            (p.client_x(), p.client_y(), p.button as u32, p.mods.bits())
+            let button = p.button as u32;
+            (p.client_x(), p.client_y(), button, p.mods.bits(), button, 0.0, 0.0)
         }
         DomEventData::KeyDown(k) | DomEventData::KeyUp(k) | DomEventData::KeyPress(k) => {
-            (0.0, 0.0, k.key_code(), k.modifiers.bits())
+            (0.0, 0.0, k.key_code(), k.modifiers.bits(), 0, 0.0, 0.0)
         }
-        _ => (0.0, 0.0, 0, 0),
+        DomEventData::Wheel(w) => {
+            let (dx, dy) = w.delta.to_pixels(16.0);
+            (
+                w.coords.client_x,
+                w.coords.client_y,
+                0,
+                w.mods.bits(),
+                0,
+                dx as f32,
+                dy as f32,
+            )
+        }
+        _ => (0.0, 0.0, 0, 0, 0, 0.0, 0.0),
     }
 }
 
@@ -134,7 +165,46 @@ pub(crate) fn drive_events(
     emit_redraw(engine, doc_handle);
 }
 
-/// Deliver queued events to the engine-level callback and node listeners.
+fn listener_for(
+    event: &QueuedEvent,
+    node: Handle,
+    capture: bool,
+) -> Option<Callback<ListenerFn>> {
+    with_state(|s| {
+        s.engines
+            .get(&event.engine)
+            .and_then(|e| e.docs.get(&event.doc))
+            .and_then(|ds| ds.listeners.get(&(node, event.name.clone(), capture)).copied())
+    })
+}
+
+fn invoke_listener(
+    cb: Callback<ListenerFn>,
+    event: &QueuedEvent,
+    current: Handle,
+    phase: u32,
+    name: &[u8],
+) -> u32 {
+    (cb.func)(
+        event.doc,
+        event.target,
+        current,
+        name.as_ptr(),
+        name.len(),
+        event.x,
+        event.y,
+        event.key,
+        event.modifiers,
+        phase,
+        event.button,
+        event.delta_x,
+        event.delta_y,
+        cb.ctx,
+    )
+}
+
+/// Deliver queued events to the engine-level callback and node listeners in
+/// DOM capture → target → bubble order.
 pub fn flush_events() {
     loop {
         let event = with_state(|s| {
@@ -170,33 +240,53 @@ pub fn flush_events() {
             );
         }
 
-        // Collect matching listeners before invoking any of them so that the
-        // callbacks may freely mutate the document and listener table.
-        let listeners: Vec<Callback<ListenerFn>> = with_state(|s| {
-            let Some(engine) = s.engines.get(&event.engine) else {
-                return Vec::new();
-            };
-            let Some(ds) = engine.docs.get(&event.doc) else {
-                return Vec::new();
-            };
-            event
-                .chain
-                .iter()
-                .filter_map(|&node| ds.listeners.get(&(node, event.name.clone())).copied())
-                .collect()
-        });
-        for cb in listeners {
-            (cb.func)(
-                event.doc,
-                event.target,
-                name.as_ptr(),
-                name.len(),
-                event.x,
-                event.y,
-                event.key,
-                event.modifiers,
-                cb.ctx,
-            );
+        // `chain` is [target, parent, ..., root]. Capture walks it in reverse,
+        // skipping the target; bubble walks it forward, skipping the target.
+        let Some(&target) = event.chain.first() else {
+            continue;
+        };
+        let mut stopped = false;
+        let mut prevented = false;
+
+        if event.chain.len() > 1 {
+            for &node in event.chain.iter().skip(1).rev() {
+                if let Some(cb) = listener_for(&event, node, true) {
+                    let flags = invoke_listener(cb, &event, node, PHASE_CAPTURE, name);
+                    prevented |= (flags & EVENT_FLAG_PREVENT_DEFAULT) != 0;
+                    if (flags & (EVENT_FLAG_STOP_PROPAGATION | EVENT_FLAG_STOP_IMMEDIATE)) != 0 {
+                        stopped = true;
+                        break;
+                    }
+                }
+            }
         }
+
+        if !stopped {
+            // At the target, capture and bubble listeners fire in registration
+            // order; scriptc's aggregate callback observes that order itself.
+            for &capture in &[true, false] {
+                if let Some(cb) = listener_for(&event, target, capture) {
+                    let flags = invoke_listener(cb, &event, target, PHASE_TARGET, name);
+                    prevented |= (flags & EVENT_FLAG_PREVENT_DEFAULT) != 0;
+                    if (flags & (EVENT_FLAG_STOP_PROPAGATION | EVENT_FLAG_STOP_IMMEDIATE)) != 0 {
+                        stopped = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if !stopped && event.bubbles {
+            for &node in event.chain.iter().skip(1) {
+                if let Some(cb) = listener_for(&event, node, false) {
+                    let flags = invoke_listener(cb, &event, node, PHASE_BUBBLE, name);
+                    prevented |= (flags & EVENT_FLAG_PREVENT_DEFAULT) != 0;
+                    if (flags & (EVENT_FLAG_STOP_PROPAGATION | EVENT_FLAG_STOP_IMMEDIATE)) != 0 {
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = prevented;
     }
 }

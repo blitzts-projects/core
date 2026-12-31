@@ -7,7 +7,8 @@ use anyrender::ImageRenderer;
 use blitz_dom::{DocumentConfig, UserAgentStylesheet};
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::events::{
-    BlitzKeyEvent, BlitzPointerEvent, DomEvent, DomEventData, EventDispatchSource, KeyState,
+    BlitzImeEvent, BlitzKeyEvent, BlitzPointerEvent, BlitzWheelDelta, BlitzWheelEvent,
+    BlitzWheelPhase, BlitzWheelSource, DomEvent, DomEventData, EventDispatchSource, KeyState,
     PointerCoords, UiEvent, UiEventData,
 };
 use blitz_traits::shell::{ColorScheme, Viewport};
@@ -17,16 +18,32 @@ use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
 use crate::c_fn;
 use crate::events::{drive_events, flush_events};
 use crate::state::{
-    DocumentState, ERR_BUFFER_TOO_SMALL, ERR_NOT_FOUND, ERR_RENDER_FAILED, Handle, in_str,
-    out_slice, with_state, write_bytes,
+    DocumentState, ERR_BUFFER_TOO_SMALL, ERR_NOT_FOUND, ERR_RENDER_FAILED, Handle, emit_redraw,
+    in_str, out_slice, with_state, write_bytes,
 };
 
-fn default_config() -> DocumentConfig {
+fn default_config(
+    net_provider: Option<Arc<dyn blitz_traits::net::NetProvider>>,
+) -> DocumentConfig {
     DocumentConfig {
         viewport: Some(Viewport::new(800, 600, 1.0, ColorScheme::Light)),
+        base_url: Some("http://localhost/".to_string()),
         html_parser_provider: Some(Arc::new(HtmlProvider) as _),
+        net_provider,
         ..Default::default()
     }
+}
+
+fn resource_provider(
+    engine: Handle,
+    doc: Handle,
+) -> Option<Arc<dyn blitz_traits::net::NetProvider>> {
+    with_state(|s| {
+        s.engines
+            .get(&engine)
+            .and_then(|e| e.resource_callback)
+            .map(|cb| crate::net::provider_from_callback(cb, doc))
+    })
 }
 
 c_fn! {
@@ -35,15 +52,16 @@ c_fn! {
         let Some(html) = (unsafe { in_str(html_ptr, html_len) }) else {
             return 0;
         };
-        let cfg = default_config();
+        let handle = crate::state::next_doc_handle();
+        let cfg = default_config(resource_provider(engine, handle));
         let doc = HtmlDocument::from_html(html, cfg).into_inner();
         with_state(|s| {
-            if !s.engines.contains_key(&engine) {
-                return 0;
-            }
             s.engines
                 .get_mut(&engine)
-                .map(|e| e.insert_doc(DocumentState::new(engine, doc, None)))
+                .map(|e| {
+                    e.docs.insert(handle, DocumentState::new(engine, doc, None));
+                    handle
+                })
                 .unwrap_or(0)
         })
     }
@@ -55,15 +73,16 @@ c_fn! {
         let Some(xml) = (unsafe { in_str(xml_ptr, xml_len) }) else {
             return 0;
         };
-        let cfg = default_config();
+        let handle = crate::state::next_doc_handle();
+        let cfg = default_config(resource_provider(engine, handle));
         let doc = HtmlDocument::from_xml(xml, cfg).into_inner();
         with_state(|s| {
-            if !s.engines.contains_key(&engine) {
-                return 0;
-            }
             s.engines
                 .get_mut(&engine)
-                .map(|e| e.insert_doc(DocumentState::new(engine, doc, None)))
+                .map(|e| {
+                    e.docs.insert(handle, DocumentState::new(engine, doc, None));
+                    handle
+                })
                 .unwrap_or(0)
         })
     }
@@ -90,6 +109,7 @@ c_fn! {
         };
         with_state(|s| {
             if let Some(ds) = find_doc(s, doc) {
+                ds.doc.set_base_url(url);
                 ds.url = Some(url.to_string());
             }
         });
@@ -338,13 +358,17 @@ c_fn! {
         ) else {
             return 0;
         };
-        let mut cfg = default_config();
+        let handle = crate::state::next_doc_handle();
+        let mut cfg = default_config(resource_provider(engine, handle));
         cfg.ua_stylesheets.push(UserAgentStylesheet::parse(css));
         let doc = HtmlDocument::from_html(html, cfg).into_inner();
         with_state(|s| {
             s.engines
                 .get_mut(&engine)
-                .map(|e| e.insert_doc(DocumentState::new(engine, doc, None)))
+                .map(|e| {
+                    e.docs.insert(handle, DocumentState::new(engine, doc, None));
+                    handle
+                })
                 .unwrap_or(0)
         })
     }
@@ -477,6 +501,151 @@ c_fn! {
             _ => return,
         };
         drive_events(engine, doc, |d| d.handle_ui_event(UiEvent::untimed(ui)));
+    }
+}
+
+c_fn! {
+    /// Dispatch a wheel UI event (client coordinates, pixel deltas, modifiers).
+    blitz_document_dispatch_wheel(
+        doc: Handle,
+        x: f32,
+        y: f32,
+        delta_x: f32,
+        delta_y: f32,
+        modifiers: u32,
+    ) -> () {
+        let engine = with_state(|s| find_doc(s, doc).map(|ds| ds.engine));
+        let Some(engine) = engine else {
+            return;
+        };
+        let data = BlitzWheelEvent {
+            delta: BlitzWheelDelta::Pixels(delta_x as f64, delta_y as f64),
+            phase: BlitzWheelPhase::Moved,
+            source: BlitzWheelSource::Unknown,
+            coords: PointerCoords {
+                page_x: x,
+                page_y: y,
+                screen_x: x,
+                screen_y: y,
+                client_x: x,
+                client_y: y,
+            },
+            buttons: Default::default(),
+            mods: Modifiers::from_bits_truncate(modifiers),
+            element: Default::default(),
+        };
+        drive_events(engine, doc, |d| {
+            d.handle_ui_event(UiEvent::untimed(UiEventData::Wheel(data)))
+        });
+    }
+}
+
+c_fn! {
+    /// Commit text to the focused form control (IME commit), generating the
+    /// engine's `input`/`change` events and updating the text editor.
+    blitz_document_dispatch_text_input(doc: Handle, text_ptr: *const u8, text_len: usize) -> () {
+        let Some(text) = (unsafe { in_str(text_ptr, text_len) }) else {
+            return;
+        };
+        let target = with_state(|s| {
+            let ds = find_doc(s, doc)?;
+            let id = ds.doc.get_focussed_node_id()?;
+            let handle = ds.handle(id);
+            Some((ds.engine, id, handle))
+        });
+        let Some((engine, id, handle)) = target else {
+            return;
+        };
+        let event = DomEvent::new(
+            id,
+            DomEventData::Ime(BlitzImeEvent::Commit(text.to_string())),
+            EventDispatchSource::Script,
+            Timestamp::ZERO,
+        );
+        let _ = handle;
+        drive_events(engine, doc, |d| d.handle_dom_event(event));
+    }
+}
+
+c_fn! {
+    /// Return the focused node handle, or 0 when no element is focused.
+    blitz_document_get_active_element(doc: Handle) -> Handle {
+        with_state(|s| {
+            let ds = find_doc(s, doc)?;
+            let id = ds.doc.get_focussed_node_id()?;
+            let node = ds.doc.get_node(id)?;
+            let el = node.data.downcast_element()?;
+            if el.name.local.to_string() == "html" {
+                return Some(0);
+            }
+            Some(ds.handle(id))
+        })
+        .unwrap_or(0)
+    }
+}
+
+c_fn! {
+    /// Focus `node` in `doc`; returns true when the focus changed.
+    blitz_document_set_focus(doc: Handle, node: Handle) -> bool {
+        let target = with_state(|s| {
+            let ds = find_doc(s, doc)?;
+            let id = ds.id(node)?;
+            Some((ds.engine, id))
+        });
+        let Some((engine, id)) = target else {
+            return false;
+        };
+        let changed = with_state(|s| {
+            find_doc(s, doc)
+                .map(|ds| ds.doc.set_focus_to(id))
+                .unwrap_or(false)
+        });
+        flush_events();
+        emit_redraw(engine, doc);
+        changed
+    }
+}
+
+c_fn! {
+    /// Blur the currently focused element by focusing the document root.
+    blitz_document_blur(doc: Handle) -> () {
+        let target = with_state(|s| {
+            let ds = find_doc(s, doc)?;
+            let root = ds.doc.root_node().id;
+            Some((ds.engine, root))
+        });
+        let Some((engine, root)) = target else {
+            return;
+        };
+        with_state(|s| {
+            if let Some(ds) = find_doc(s, doc) {
+                ds.doc.set_focus_to(root);
+            }
+        });
+        flush_events();
+        emit_redraw(engine, doc);
+    }
+}
+
+c_fn! {
+    /// Move focus to the next focusable node (reverse=1 moves backwards).
+    /// Returns the newly focused handle, or 0 if none.
+    blitz_document_focus_next(doc: Handle, reverse: u32) -> Handle {
+        let target = with_state(|s| {
+            let ds = find_doc(s, doc)?;
+            let id = if reverse != 0 {
+                ds.doc.focus_prev_node()
+            } else {
+                ds.doc.focus_next_node()
+            }?;
+            Some((ds.engine, ds.handle(id)))
+        });
+        let Some((engine, handle)) = target else {
+            return 0;
+        };
+        flush_events();
+        emit_redraw(engine, doc);
+        handle
     }
 }
 
