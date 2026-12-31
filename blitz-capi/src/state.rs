@@ -5,7 +5,7 @@
 //! calls must happen on the thread that created the engine, which is also the
 //! thread scriptc runs `main` and dispatches retained callbacks on.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::time::Instant;
@@ -32,6 +32,26 @@ pub type AnimationFrameFn = extern "C" fn(Handle, f64, *mut c_void);
 
 std::thread_local! {
     static CLOCK_ORIGIN: Instant = Instant::now();
+    /// Document and node handles are allocated from thread-global monotonic
+    /// counters so multiple engines/windows never produce colliding handles.
+    static NEXT_DOC_HANDLE: Cell<Handle> = const { Cell::new(0) };
+    static NEXT_NODE_HANDLE: Cell<Handle> = const { Cell::new(0) };
+}
+
+pub fn next_doc_handle() -> Handle {
+    NEXT_DOC_HANDLE.with(|c| {
+        let next = c.get().wrapping_add(1).max(1);
+        c.set(next);
+        next
+    })
+}
+
+pub fn next_node_handle() -> Handle {
+    NEXT_NODE_HANDLE.with(|c| {
+        let next = c.get().wrapping_add(1).max(1);
+        c.set(next);
+        next
+    })
 }
 
 /// Monotonic millisecond clock shared by `performance.now()` and rAF timestamps.
@@ -50,7 +70,6 @@ pub struct Callback<F> {
 pub struct NodeMap {
     to_id: HashMap<Handle, NodeId>,
     to_handle: HashMap<NodeId, Handle>,
-    next: Handle,
 }
 
 impl NodeMap {
@@ -58,8 +77,7 @@ impl NodeMap {
         if let Some(&handle) = self.to_handle.get(&id) {
             return handle;
         }
-        self.next = self.next.wrapping_add(1).max(1);
-        let handle = self.next;
+        let handle = next_node_handle();
         self.to_handle.insert(id, handle);
         self.to_id.insert(handle, id);
         handle
@@ -108,7 +126,6 @@ impl DocumentState {
 
 pub struct Engine {
     pub docs: HashMap<Handle, DocumentState>,
-    pub next_doc: Handle,
     pub event_callback: Option<Callback<EventFn>>,
     pub log_callback: Option<Callback<LogFn>>,
     pub redraw_callback: Option<Callback<RedrawFn>>,
@@ -127,7 +144,6 @@ impl Engine {
     fn new() -> Self {
         Self {
             docs: HashMap::new(),
-            next_doc: 0,
             event_callback: None,
             log_callback: None,
             redraw_callback: None,
@@ -146,8 +162,7 @@ impl Engine {
     }
 
     pub fn insert_doc(&mut self, state: DocumentState) -> Handle {
-        self.next_doc = self.next_doc.wrapping_add(1).max(1);
-        let handle = self.next_doc;
+        let handle = next_doc_handle();
         self.docs.insert(handle, state);
         handle
     }

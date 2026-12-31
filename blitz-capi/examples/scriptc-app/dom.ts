@@ -16,7 +16,9 @@ import {
   BlitzLocation,
   DEFAULT_BASE_URL,
   clearHistoryStates,
+  clearNavigationState,
   createNavigation,
+  parseUrl,
 } from "./history.ts";
 
 export const ELEMENT_NODE = 1;
@@ -33,23 +35,48 @@ export const MOD_META = 0x40;
 export const MOD_SHIFT = 0x200;
 
 const decoder = new TextDecoder();
-const listeners = new Map<string, ((event: BlitzEvent) => void)[]>();
+/// Retained DOM event listeners, keyed by (doc, node handle, event name).
+const listeners = new Map<number, Map<string, ((event: BlitzEvent) => void)[]>>();
+/// Window-level event listeners, keyed by (doc, event name).
+const windowListeners = new Map<number, Map<string, ((event: BlitzEvent) => void)[]>>();
 
 export type FrameRequestCallback = (timestamp: number) => void;
 
-const frameCallbacks = new Map<number, FrameRequestCallback>();
-let frameCallbackEngine = 0;
+/// rAF IDs are allocated per engine, so callbacks must be keyed by (engine, id).
+const frameCallbacks = new Map<number, Map<number, FrameRequestCallback>>();
+const frameCallbackEngines = new Map<number, boolean>();
+
+function frameCallbackMap(targetEngine: number): Map<number, FrameRequestCallback> {
+  let map = frameCallbacks.get(targetEngine);
+  if (map === undefined) {
+    map = new Map<number, FrameRequestCallback>();
+    frameCallbacks.set(targetEngine, map);
+  }
+  return map;
+}
 
 function ensureFrameCallback(targetEngine: number): void {
-  if (frameCallbackEngine === targetEngine) return;
-  frameCallbackEngine = targetEngine;
+  if (frameCallbackEngines.get(targetEngine) === true) return;
+  frameCallbackEngines.set(targetEngine, true);
   blitzSetAnimationFrameCallback(targetEngine, (id, timestamp) => {
-    const callback = frameCallbacks.get(id);
+    const map = frameCallbacks.get(targetEngine);
+    if (map === undefined) return;
+    const callback = map.get(id);
     if (callback !== undefined) {
-      frameCallbacks.delete(id);
+      map.delete(id);
       callback(timestamp);
     }
   });
+}
+
+/// Drop all JS-side state retained for one document/engine pair.
+function clearDocumentState(doc: number, engine: number): void {
+  nodeCache.delete(doc);
+  listeners.delete(doc);
+  windowListeners.delete(doc);
+  clearNavigationState(doc);
+  frameCallbacks.delete(engine);
+  frameCallbackEngines.delete(engine);
 }
 
 export class Performance {
@@ -142,6 +169,24 @@ function wrap(handle: number, doc: number): BlitzNode | null {
 
 function listenerKey(handle: number, type: string): string {
   return handle.toString() + ":" + type;
+}
+
+function listenerMap(doc: number): Map<string, EventListener[]> {
+  let map = listeners.get(doc);
+  if (map === undefined) {
+    map = new Map<string, EventListener[]>();
+    listeners.set(doc, map);
+  }
+  return map;
+}
+
+function windowListenerMap(doc: number): Map<string, EventListener[]> {
+  let map = windowListeners.get(doc);
+  if (map === undefined) {
+    map = new Map<string, EventListener[]>();
+    windowListeners.set(doc, map);
+  }
+  return map;
 }
 
 export class DOMRect {
@@ -752,11 +797,12 @@ export class BlitzElement extends BlitzNode {
   }
 
   addEventListener(type: string, listener: EventListener): void {
+    const map = listenerMap(this.doc);
     const key = listenerKey(this.handle, type);
-    let list = listeners.get(key);
+    let list = map.get(key);
     if (list === undefined) {
       list = [];
-      listeners.set(key, list);
+      map.set(key, list);
       const handle = this.handle;
       const doc = this.doc;
       blitzNodeAddEventListener(
@@ -772,7 +818,7 @@ export class BlitzElement extends BlitzNode {
             keyCode,
             mods,
           );
-          const current = listeners.get(listenerKey(handle, name));
+          const current = listenerMap(doc).get(listenerKey(handle, name));
           if (current !== undefined) {
             for (let i = 0; i < current.length; i++) current[i](ev);
           }
@@ -783,11 +829,12 @@ export class BlitzElement extends BlitzNode {
   }
 
   removeEventListener(type: string, listener?: EventListener): void {
+    const map = listenerMap(this.doc);
     const key = listenerKey(this.handle, type);
-    const list = listeners.get(key);
+    const list = map.get(key);
     if (list === undefined) return;
     if (listener === undefined) {
-      listeners.delete(key);
+      map.delete(key);
       blitzNodeRemoveEventListener(this.handle, type);
       return;
     }
@@ -796,10 +843,10 @@ export class BlitzElement extends BlitzNode {
       if (list[i] !== listener) kept.push(list[i]);
     }
     if (kept.length === 0) {
-      listeners.delete(key);
+      map.delete(key);
       blitzNodeRemoveEventListener(this.handle, type);
     } else {
-      listeners.set(key, kept);
+      map.set(key, kept);
     }
   }
 
@@ -917,13 +964,177 @@ export class ComputedStyle {
   get display(): string { return this.getPropertyValue("display"); }
 }
 
+/// Window features parsed from `window.open`'s third argument.
+export interface WindowFeatures {
+  width: number;
+  height: number;
+  left: number;
+  top: number;
+  popup: boolean;
+  noopener: boolean;
+}
+
+/// Optional HTML provider for `window.open(url)`. Return `null` to fall back to `about:blank`.
+export type WindowContentLoader = (url: string) => string | null;
+
+const BLANK_HTML = "<!doctype html><html><head><title>about:blank</title></head><body></body></html>";
+const windowContent = new Map<string, string>();
+let windowContentLoader: WindowContentLoader | null = null;
+
+/** Register the HTML shown when a window is opened at `url` (absolute or relative to the opener). */
+export function registerWindowContent(url: string, html: string): void {
+  windowContent.set(url, html);
+}
+export function clearWindowContent(): void {
+  windowContent.clear();
+}
+export function setWindowContentLoader(loader: WindowContentLoader | null): void {
+  windowContentLoader = loader;
+}
+
+function htmlForUrl(url: string): string {
+  const exact = windowContent.get(url);
+  if (exact !== undefined) return exact;
+  if (windowContentLoader !== null) {
+    const loaded = windowContentLoader(url);
+    if (loaded !== null) return loaded;
+  }
+  return BLANK_HTML;
+}
+
+export function parseWindowFeatures(features: string): WindowFeatures {
+  const result: WindowFeatures = {
+    width: 800, height: 600, left: 0, top: 0, popup: false, noopener: false,
+  };
+  const parts = features.split(",");
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i].trim();
+    if (part.length === 0) continue;
+    const eq = part.indexOf("=");
+    const key = (eq < 0 ? part : part.substring(0, eq)).trim().toLowerCase();
+    const value = eq < 0 ? "yes" : part.substring(eq + 1).trim().toLowerCase();
+    if (key === "width" || key === "height" || key === "left" || key === "top") {
+      const num = parseInt(value, 10);
+      if (key === "width" && num > 0) result.width = num;
+      else if (key === "height" && num > 0) result.height = num;
+      else if (key === "left") result.left = num;
+      else if (key === "top") result.top = num;
+    } else if (key === "popup" || key === "noopener") {
+      const enabled = value === "yes" || value === "1" || value === "true" || eq < 0;
+      if (key === "popup") result.popup = enabled;
+      else result.noopener = enabled;
+    }
+  }
+  return result;
+}
+
+/// All live windows, starting with the initial global window.
+export const openWindows: BlitzWindow[] = [];
+let focusedWindow: BlitzWindow | null = null;
+
+function findNamedWindow(name: string): BlitzWindow | null {
+  if (name.length === 0) return null;
+  for (let i = 0; i < openWindows.length; i++) {
+    const w = openWindows[i];
+    if (!w.closed && w.name === name) return w;
+  }
+  return null;
+}
+
+function removeOpenWindow(win: BlitzWindow): void {
+  const kept: BlitzWindow[] = [];
+  for (let i = 0; i < openWindows.length; i++) {
+    if (openWindows[i] !== win) kept.push(openWindows[i]);
+  }
+  openWindows.length = 0;
+  for (let i = 0; i < kept.length; i++) openWindows.push(kept[i]);
+}
+
+/// Replace an existing window's document (used by `_self` navigation and named-window reuse).
+export function navigateWindow(win: BlitzWindow, href: string, html: string): void {
+  const oldDoc = win.doc;
+  const oldEngine = win.ownedEngine;
+  const eng = blitzEngineCreate();
+  const handle = blitzDocumentFromHtml(eng, html);
+  if (handle === 0) {
+    blitzEngineDestroy(eng);
+    return;
+  }
+  const doc = new BlitzDocument(handle, eng, href, win);
+  doc.setViewport(win.viewportWidth, win.viewportHeight, 1.0);
+  clearDocumentState(oldDoc, oldEngine);
+  if (oldEngine !== 0) blitzEngineDestroy(oldEngine);
+  win.ownedEngine = eng;
+  if (win === window) {
+    engine = doc.engine;
+    document = doc;
+    window = doc.window;
+    ownedEngine = eng;
+  }
+}
+
+/** Web-compatible `window.open(url, target, features)`. */
+export function openWindow(
+  caller: BlitzWindow,
+  url: string = "",
+  target: string = "_blank",
+  features: string = "",
+): BlitzWindow | null {
+  const raw = url === undefined ? "" : url;
+  const href = raw.length === 0 ? "about:blank" : parseUrl(raw, caller.location.href).href;
+  const t = target.trim();
+  const lower = t.toLowerCase();
+  const named = lower.length > 0 && lower !== "_blank" && lower.charAt(0) !== "_";
+  if (lower === "_self" || lower === "_parent" || lower === "_top") {
+    navigateWindow(caller, href, htmlForUrl(href));
+    return caller;
+  }
+  const existing = named ? findNamedWindow(t) : null;
+  if (existing !== null) {
+    navigateWindow(existing, href, htmlForUrl(href));
+    existing.focus();
+    return existing;
+  }
+  const feat = parseWindowFeatures(features);
+  const eng = blitzEngineCreate();
+  const handle = blitzDocumentFromHtml(eng, htmlForUrl(href));
+  if (handle === 0) {
+    blitzEngineDestroy(eng);
+    return null;
+  }
+  const doc = new BlitzDocument(handle, eng, href);
+  doc.setViewport(feat.width, feat.height, 1.0);
+  const win = doc.window;
+  win.name = named ? t : "";
+  win.opener = feat.noopener ? null : caller;
+  win.ownedEngine = eng;
+  win.popup = feat.popup;
+  win.left = feat.left;
+  win.top = feat.top;
+  win.viewportWidth = feat.width;
+  win.viewportHeight = feat.height;
+  openWindows.push(win);
+  win.focus();
+  return win;
+}
+
 export class BlitzWindow {
-  readonly doc: number;
-  readonly engine: number;
+  doc: number;
+  engine: number;
   readonly performance: Performance;
-  readonly location: BlitzLocation;
-  readonly history: BlitzHistory;
-  readonly document: BlitzDocument;
+  location: BlitzLocation;
+  history: BlitzHistory;
+  document: BlitzDocument;
+  name: string = "";
+  opener: BlitzWindow | null = null;
+  closed: boolean = false;
+  popup: boolean = false;
+  left: number = 0;
+  top: number = 0;
+  viewportWidth: number = 800;
+  viewportHeight: number = 600;
+  ownedEngine: number = 0;
+  focused: boolean = false;
   constructor(doc: number, engine: number, url: string = DEFAULT_BASE_URL, owner: BlitzDocument) {
     this.doc = doc;
     this.engine = engine;
@@ -939,33 +1150,74 @@ export class BlitzWindow {
     this.location = nav.location;
     this.history = nav.history;
   }
+  /** Rebind this window to a freshly navigated document/engine. */
+  rebind(doc: number, engine: number, url: string, owner: BlitzDocument): void {
+    this.doc = doc;
+    this.engine = engine;
+    this.document = owner;
+    const nav = createNavigation(doc, url, (payload) => {
+      const event = new BlitzEvent(
+        payload.type, null, null, 0, 0, 0, 0,
+        payload.state, payload.oldURL, payload.newURL,
+      );
+      this.dispatchEvent(event);
+    });
+    this.location = nav.location;
+    this.history = nav.history;
+  }
+  /** Open a new browsing window, or navigate an existing one per Web `window.open` semantics. */
+  open(url: string = "", target: string = "_blank", features: string = ""): BlitzWindow | null {
+    return openWindow(this, url, target, features);
+  }
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    const doc = this.doc;
+    const eng = this.ownedEngine;
+    clearDocumentState(doc, eng);
+    removeOpenWindow(this);
+    if (focusedWindow === this) focusedWindow = null;
+    if (eng !== 0) blitzEngineDestroy(eng);
+    if (this === window) ownedEngine = 0;
+  }
+  focus(): void {
+    if (this.closed) return;
+    if (focusedWindow !== null) focusedWindow.focused = false;
+    focusedWindow = this;
+    this.focused = true;
+  }
+  blur(): void {
+    if (focusedWindow === this) focusedWindow = null;
+    this.focused = false;
+  }
   /** Window-level events (`popstate`, `hashchange`, custom events). */
   addEventListener(type: string, listener: EventListener, _options?: unknown): void {
-    const key = listenerKey(this.doc, type);
-    let list = listeners.get(key);
+    const map = windowListenerMap(this.doc);
+    let list = map.get(type);
     if (list === undefined) {
       list = [];
-      listeners.set(key, list);
+      map.set(type, list);
     }
     list.push(listener);
   }
   removeEventListener(type: string, listener?: EventListener, _options?: unknown): void {
-    const key = listenerKey(this.doc, type);
-    const list = listeners.get(key);
+    const map = windowListenerMap(this.doc);
+    const list = map.get(type);
     if (list === undefined) return;
     if (listener === undefined) {
-      listeners.delete(key);
+      map.delete(type);
       return;
     }
     const kept: EventListener[] = [];
     for (let i = 0; i < list.length; i++) {
       if (list[i] !== listener) kept.push(list[i]);
     }
-    if (kept.length === 0) listeners.delete(key);
-    else listeners.set(key, kept);
+    if (kept.length === 0) map.delete(type);
+    else map.set(type, kept);
   }
   dispatchEvent(event: BlitzEvent): boolean {
-    const list = listeners.get(listenerKey(this.doc, event.type));
+    const map = windowListeners.get(this.doc);
+    const list = map === undefined ? undefined : map.get(event.type);
     if (list !== undefined) {
       const copy = list.slice();
       for (let i = 0; i < copy.length; i++) copy[i](event);
@@ -1009,11 +1261,11 @@ export class BlitzWindow {
   requestAnimationFrame(callback: FrameRequestCallback): number {
     ensureFrameCallback(this.engine);
     const id = blitzWindowRequestAnimationFrame(this.engine);
-    if (id !== 0) frameCallbacks.set(id, callback);
+    if (id !== 0) frameCallbackMap(this.engine).set(id, callback);
     return id;
   }
   cancelAnimationFrame(id: number): void {
-    frameCallbacks.delete(id);
+    frameCallbackMap(this.engine).delete(id);
     blitzWindowCancelAnimationFrame(this.engine, id);
   }
   runAnimationFrame(now: number = blitzNow()): number {
@@ -1111,10 +1363,15 @@ export class BlitzDocument {
   readonly handle: number;
   readonly engine: number;
   readonly window: BlitzWindow;
-  constructor(handle: number, engine: number, url: string = DEFAULT_BASE_URL) {
+  constructor(handle: number, engine: number, url: string = DEFAULT_BASE_URL, ownerWindow?: BlitzWindow) {
     this.handle = handle;
     this.engine = engine;
-    this.window = new BlitzWindow(handle, engine, url, this);
+    if (ownerWindow === undefined) {
+      this.window = new BlitzWindow(handle, engine, url, this);
+    } else {
+      this.window = ownerWindow;
+      ownerWindow.rebind(handle, engine, url, this);
+    }
   }
 
   private findChildElement(parent: BlitzNode | null, tag: string): BlitzElement | null {
@@ -1237,8 +1494,14 @@ export class BlitzDocument {
     blitzDocumentDispatchPointer(this.handle, kind, x, y, button, modifiers);
   }
   destroy(): void {
-    nodeCache.delete(this.handle);
+    const eng = this.window.ownedEngine;
+    clearDocumentState(this.handle, this.engine);
     blitzDocumentDestroy(this.handle);
+    if (eng !== 0) {
+      this.window.ownedEngine = 0;
+      blitzEngineDestroy(eng);
+      if (this === document) ownedEngine = 0;
+    }
   }
 }
 
@@ -1283,15 +1546,23 @@ export function cancelAnimationFrame(id: number): void {
   window.cancelAnimationFrame(id);
 }
 
+export function open(url: string = "", target: string = "_blank", features: string = ""): BlitzWindow | null {
+  return window.open(url, target, features);
+}
+
 export function init(options: DocumentOptions = {}): BlitzDocument {
+  for (let i = openWindows.length - 1; i >= 0; i--) {
+    openWindows[i].close();
+  }
   if (ownedEngine !== 0) {
     blitzEngineDestroy(ownedEngine);
     ownedEngine = 0;
     nodeCache.clear();
     listeners.clear();
+    windowListeners.clear();
     clearHistoryStates();
     frameCallbacks.clear();
-    frameCallbackEngine = 0;
+    frameCallbackEngines.clear();
   }
   const opts: DocumentOptions = {
     html: options.html,
@@ -1306,10 +1577,15 @@ export function init(options: DocumentOptions = {}): BlitzDocument {
   opts.engine = eng;
   const doc = createDocument(opts);
   setDocument(doc);
+  window.ownedEngine = ownedEngine;
+  window.viewportWidth = window.innerWidth;
+  window.viewportHeight = window.innerHeight;
+  openWindows.push(window);
+  window.focus();
   return doc;
 }
 
-export { parseUrl } from "./history.ts";
+export { parseUrl };
 
 // Default browser-like globals are ready on import. Call init({ html }) to reset.
 init();
