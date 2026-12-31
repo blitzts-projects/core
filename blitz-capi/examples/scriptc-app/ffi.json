@@ -363,6 +363,41 @@
       "returns": "u32"
     },
     {
+      "name": "blitzWindowOpen",
+      "symbol": "blitz_window_open",
+      "params": [
+        "string",
+        "u32",
+        "u32"
+      ],
+      "returns": "u32"
+    },
+    {
+      "name": "blitzWindowPresent",
+      "symbol": "blitz_window_present",
+      "params": [
+        "u32",
+        "u32"
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "blitzWindowPoll",
+      "symbol": "blitz_window_poll",
+      "params": [
+        "u32"
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "blitzWindowClose",
+      "symbol": "blitz_window_close",
+      "params": [
+        "u32"
+      ],
+      "returns": "void"
+    },
+    {
       "name": "blitzNodeTag",
       "symbol": "blitz_node_tag",
       "params": [

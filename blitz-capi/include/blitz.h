@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-#define BLITZ_ABI_VERSION 1
+#define BLITZ_ABI_VERSION 2
 
 typedef void (*blitz_event_callback)( uint32_t arg0, uint32_t arg1, uint32_t arg2, const uint8_t *arg3_ptr, size_t arg3_len, float arg4, float arg5, uint32_t arg6, uint32_t arg7, void *ctx );
 typedef void (*blitz_listener_callback)( uint32_t arg0, uint32_t arg1, const uint8_t *arg2_ptr, size_t arg2_len, float arg3, float arg4, uint32_t arg5, uint32_t arg6, void *ctx );
@@ -51,6 +51,10 @@ bool blitz_document_scroll_offset(uint32_t a, uint8_t *b_ptr, size_t b_len);
 uint32_t blitz_window_request_animation_frame(uint32_t a);
 void blitz_window_cancel_animation_frame(uint32_t a, uint32_t b);
 uint32_t blitz_window_run_animation_frame(uint32_t a, double b);
+uint32_t blitz_window_open(const uint8_t *a_ptr, size_t a_len, uint32_t b, uint32_t c);
+int32_t blitz_window_present(uint32_t a, uint32_t b);
+int32_t blitz_window_poll(uint32_t a);
+void blitz_window_close(uint32_t a);
 int32_t blitz_node_tag(uint32_t a, uint8_t *b_ptr, size_t b_len);
 int32_t blitz_node_id(uint32_t a, uint8_t *b_ptr, size_t b_len);
 int32_t blitz_node_text(uint32_t a, uint8_t *b_ptr, size_t b_len);

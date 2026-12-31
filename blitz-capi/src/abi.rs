@@ -11,7 +11,7 @@
 
 use serde::Serialize;
 
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 pub const FFI_FORMAT: u32 = 6;
 /// Path from `examples/scriptc-app/ffi.json` to the workspace release staticlib.
 pub const STATIC_LIB_RELATIVE: &str = "../../../target/release/libblitz_capi.a";
@@ -211,6 +211,10 @@ bindings! {
     "Queue one animation-frame callback; returns a non-zero request ID."; blitzWindowRequestAnimationFrame / blitz_window_request_animation_frame (V(T::U32)) -> U32;
     "Cancel a pending animation-frame request by ID."; blitzWindowCancelAnimationFrame / blitz_window_cancel_animation_frame (V(T::U32), V(T::U32)) -> Void;
     "Dispatch due animation-frame callbacks; returns the count delivered."; blitzWindowRunAnimationFrame / blitz_window_run_animation_frame (V(T::U32), V(T::F64)) -> U32;
+    "Open an OS window titled `title` with `width` x `height` client area."; blitzWindowOpen / blitz_window_open (V(T::String), V(T::U32), V(T::U32)) -> U32;
+    "Render `doc` and present the RGBA8 frame into the OS window."; blitzWindowPresent / blitz_window_present (V(T::U32), V(T::U32)) -> I32;
+    "Drain OS window events into the attached document; returns 1 if open, 0 if closed."; blitzWindowPoll / blitz_window_poll (V(T::U32)) -> I32;
+    "Close the OS window and release its GUI thread."; blitzWindowClose / blitz_window_close (V(T::U32)) -> Void;
 
     "Write the node's tag name into `out`."; blitzNodeTag / blitz_node_tag (V(T::U32), V(T::MutBytes)) -> I32;
     "Write the node's `id` attribute into `out`."; blitzNodeId / blitz_node_id (V(T::U32), V(T::MutBytes)) -> I32;
@@ -471,7 +475,7 @@ pub fn c_header() -> String {
          #ifdef __cplusplus\n\
          extern \"C\" {\n\
          #endif\n\n\
-         #define BLITZ_ABI_VERSION 1\n\n",
+         #define BLITZ_ABI_VERSION 2\n\n",
     );
     for id in [
         CallbackId::Event,

@@ -6,12 +6,12 @@ on:
       release_tag:
         description: 'GitHub Release tag to upload libraries to (default: v0.1.0)'
         required: false
-        default: 'v0.1.0'
+        default: 'v0.2.0'
         type: string
       version:
         description: 'npm package version'
         required: false
-        default: '0.1.0'
+        default: '0.2.0'
         type: string
       publish:
         description: 'Publish npm packages after building'

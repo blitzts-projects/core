@@ -1574,6 +1574,10 @@ export function open(url: string = "", target: string = "_blank", features: stri
 }
 
 export function init(options: DocumentOptions = {}): BlitzDocument {
+  if (nativeWindowHandle !== 0) {
+    blitzWindowClose(nativeWindowHandle);
+    nativeWindowHandle = 0;
+  }
   for (let i = openWindows.length - 1; i >= 0; i--) {
     openWindows[i].close();
   }
@@ -1606,6 +1610,33 @@ export function init(options: DocumentOptions = {}): BlitzDocument {
   openWindows.push(window);
   window.focus();
   return doc;
+}
+
+let nativeWindowHandle = 0;
+
+/**
+ * Open a native OS window for the active document and keep its frame in sync
+ * with DOM/React updates through scriptc's timer loop. Returns the window
+ * handle, or 0 if the host cannot create a window.
+ */
+export function showWindow(title?: string): number {
+  if (nativeWindowHandle !== 0) return nativeWindowHandle;
+  const name = title !== undefined ? title : (document.title || "Blitz");
+  nativeWindowHandle = blitzWindowOpen(name, window.innerWidth, window.innerHeight);
+  if (nativeWindowHandle === 0) return 0;
+  const tick = () => {
+    if (nativeWindowHandle === 0) return;
+    document.resolve(blitzNow());
+    if (blitzWindowPresent(nativeWindowHandle, document.handle) === 0) {
+      if (blitzWindowPoll(nativeWindowHandle) === 0) {
+        nativeWindowHandle = 0;
+        return;
+      }
+    }
+    setTimeout(tick, 16);
+  };
+  tick();
+  return nativeWindowHandle;
 }
 
 export { parseUrl };

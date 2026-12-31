@@ -31,6 +31,7 @@ mod events;
 mod frame;
 mod node;
 mod state;
+mod window;
 
 pub use abi::{BINDINGS, STATIC_LIB_RELATIVE, c_header, ffi_manifest, typescript_declarations};
 pub use canvas::*;
@@ -132,5 +133,33 @@ c_fn! {
                 }
             });
         }
+    }
+}
+
+c_fn! {
+    /// Open a native OS window titled `title` with `width` x `height` client area.
+    blitz_window_open(title_ptr: *const u8, title_len: usize, width: u32, height: u32) -> Handle {
+        window::window_open(title_ptr, title_len, width, height)
+    }
+}
+
+c_fn! {
+    /// Render `doc` and present the RGBA8 frame into the OS window.
+    blitz_window_present(window: Handle, doc: Handle) -> i32 {
+        window::window_present(window, doc)
+    }
+}
+
+c_fn! {
+    /// Drain OS window events into the attached document; returns 1 if open, 0 if closed.
+    blitz_window_poll(window: Handle) -> i32 {
+        window::window_poll(window)
+    }
+}
+
+c_fn! {
+    /// Close the OS window and release its GUI thread.
+    blitz_window_close(window: Handle) -> () {
+        window::window_close(window)
     }
 }

@@ -77,6 +77,14 @@ declare function blitzWindowRequestAnimationFrame(a: number): number;
 declare function blitzWindowCancelAnimationFrame(a: number, b: number): void;
 /** Dispatch due animation-frame callbacks; returns the count delivered. */
 declare function blitzWindowRunAnimationFrame(a: number, b: number): number;
+/** Open an OS window titled `title` with `width` x `height` client area. */
+declare function blitzWindowOpen(a: string, b: number, c: number): number;
+/** Render `doc` and present the RGBA8 frame into the OS window. */
+declare function blitzWindowPresent(a: number, b: number): number;
+/** Drain OS window events into the attached document; returns 1 if open, 0 if closed. */
+declare function blitzWindowPoll(a: number): number;
+/** Close the OS window and release its GUI thread. */
+declare function blitzWindowClose(a: number): void;
 /** Write the node's tag name into `out`. */
 declare function blitzNodeTag(a: number, b: Uint8Array): number;
 /** Write the node's `id` attribute into `out`. */

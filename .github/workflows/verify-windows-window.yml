@@ -1,0 +1,89 @@
+name: Verify Windows native window with external screenshot
+
+on:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download scriptc 0.6.1 (win32-x64-msvc)
+        shell: pwsh
+        run: |
+          $url = "https://github.com/vercel-labs/scriptc/releases/download/v0.6.1/scriptc-0.6.1-win32-x64-msvc.tar.gz"
+          Invoke-WebRequest -Uri $url -OutFile "$env:GITHUB_WORKSPACE\scriptc.tar.gz"
+          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\scriptc" | Out-Null
+          tar -xzf "$env:GITHUB_WORKSPACE\scriptc.tar.gz" -C "$env:GITHUB_WORKSPACE\scriptc" --strip-components=1
+          Get-ChildItem "$env:GITHUB_WORKSPACE\scriptc\bin"
+          echo "$env:GITHUB_WORKSPACE\scriptc\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Create starter project from npm
+        shell: pwsh
+        run: |
+          npm exec --prefer-online --registry=https://registry.npmjs.org --yes -- @blitzts/create-app@0.1.7 my-app --bundler vite --template react --install
+          node -e "for (const p of ['dom','blitz-capi-win32-x64','vite-native-codemod','react','react-dom']) console.log('@blitzts/' + p, require('./my-app/node_modules/@blitzts/' + p + '/package.json').version)"
+
+      - name: Native build and link with showWindow
+        shell: pwsh
+        env:
+          PATH: "${{ github.workspace }}\\scriptc\\bin;${{ env.PATH }}"
+        run: |
+          Set-Location my-app
+          npm run native:build
+          $entry = ".native/src/browser.tsx"
+          $src = Get-Content -Raw $entry
+          $src = $src.Replace('import { init, document } from "@blitzts/dom";', 'import { init, document, showWindow } from "@blitzts/dom";')
+          $src += "`nshowWindow(`"Blitz Native Window - React`");`n"
+          Set-Content -NoNewline -Path $entry -Value $src
+          Copy-Item "node_modules/@blitzts/blitz-capi-win32-x64/blitz_capi.dll" "dist/blitz_capi.dll" -Force
+          scriptc build $entry --ffi .native/ffi.json -o dist/app.exe
+          if ($LASTEXITCODE -ne 0) { throw "scriptc build failed" }
+          Get-Item dist/app.exe | Select-Object Name, Length
+
+      - name: Launch app.exe and capture window externally
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public static class WinCap {
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+            [DllImport("user32.dll", EntryPoint="FindWindowW", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string className, string windowName);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int cmd);
+          }
+          '@
+          $proc = Start-Process -FilePath "$env:GITHUB_WORKSPACE\my-app\dist\app.exe" -PassThru
+          $hwnd = [IntPtr]::Zero
+          for ($i = 0; $i -lt 40; $i++) {
+            Start-Sleep -Milliseconds 250
+            $hwnd = [WinCap]::FindWindow($null, "Blitz Native Window - React")
+            if ($hwnd -ne [IntPtr]::Zero) { break }
+          }
+          if ($hwnd -eq [IntPtr]::Zero) { throw "Blitz native window not found" }
+          [void][WinCap]::ShowWindow($hwnd, 9)
+          [void][WinCap]::SetForegroundWindow($hwnd)
+          Start-Sleep -Milliseconds 800
+          $rect = New-Object WinCap+RECT
+          [void][WinCap]::GetWindowRect($hwnd, [ref]$rect)
+          $w = $rect.Right - $rect.Left; $h = $rect.Bottom - $rect.Top
+          Write-Host "WINDOW hwnd=$hwnd rect=$($rect.Left),$($rect.Top),$w,$h"
+          $bmp = New-Object System.Drawing.Bitmap($w, $h)
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($rect.Left, $rect.Top, 0, 0, (New-Object System.Drawing.Size($w, $h)))
+          $bmp.Save("$env:GITHUB_WORKSPACE\windows-window.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $g.Dispose(); $bmp.Dispose()
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-window
+          path: windows-window.png

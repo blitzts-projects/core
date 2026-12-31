@@ -178,7 +178,7 @@ c_fn! {
 }
 
 #[cfg(feature = "cpu-render")]
-fn render_rgba(doc: Handle) -> Result<(u32, u32, Vec<u8>), i32> {
+pub(crate) fn render_rgba(doc: Handle) -> Result<(u32, u32, Vec<u8>), i32> {
     crate::canvas::flush_all_canvases();
     let (w, h) = with_state(|s| find_doc(s, doc).map(|ds| ds.doc.viewport().window_size))
         .ok_or(ERR_NOT_FOUND)?;

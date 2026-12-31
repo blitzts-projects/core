@@ -28,8 +28,8 @@ const CAPI_PLATFORMS = ["linux-x64", "darwin-arm64", "darwin-x64", "win32-x64"];
 
 function parseArgs(argv) {
   return parsePublishArgs(argv, {
-    version: "0.1.6",
-    platformVersion: "0.1.0",
+    version: "0.2.0",
+    platformVersion: "0.2.0",
   });
 }
 
