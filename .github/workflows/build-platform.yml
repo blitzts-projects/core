@@ -92,7 +92,12 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
           LIB: ${{ matrix.lib }}
         shell: bash
-        run: gh release upload "$RELEASE_TAG" "target/release/$LIB" --repo "${{ github.repository }}" --clobber
+        run: |
+          gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1 || \
+            gh release create "$RELEASE_TAG" --repo "${{ github.repository }}" \
+              --title "Blitz C ABI native library $RELEASE_TAG" \
+              --notes "Platform shared libraries for @blitzts/dom (ABI v2, 162 bindings)."
+          gh release upload "$RELEASE_TAG" "target/release/$LIB" --repo "${{ github.repository }}" --clobber
       - name: Configure npm auth
         if: inputs.publish
         env:
