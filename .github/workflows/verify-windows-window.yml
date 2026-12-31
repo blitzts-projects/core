@@ -22,6 +22,16 @@ jobs:
           Get-ChildItem "$env:GITHUB_WORKSPACE\scriptc\bin"
           echo "$env:GITHUB_WORKSPACE\scriptc\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
+      - name: Install Zig linker required by Windows scriptc
+        shell: pwsh
+        run: |
+          $url = "https://ziglang.org/download/0.15.2/zig-x86_64-windows-0.15.2.zip"
+          Invoke-WebRequest -Uri $url -OutFile "$env:GITHUB_WORKSPACE\zig.zip"
+          Expand-Archive -Path "$env:GITHUB_WORKSPACE\zig.zip" -DestinationPath "$env:GITHUB_WORKSPACE\zig" -Force
+          $zigDir = "$env:GITHUB_WORKSPACE\zig\zig-x86_64-windows-0.15.2"
+          Get-ChildItem "$zigDir\zig.exe" | Select-Object FullName
+          echo "$zigDir" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
       - name: Create starter project from npm
         shell: pwsh
         run: |
@@ -31,7 +41,7 @@ jobs:
       - name: Native build and link with showWindow
         shell: pwsh
         env:
-          PATH: "${{ github.workspace }}\\scriptc\\bin;${{ env.PATH }}"
+          PATH: "${{ github.workspace }}\\scriptc\\bin;${{ github.workspace }}\\zig\\zig-x86_64-windows-0.15.2;${{ env.PATH }}"
         run: |
           Set-Location my-app
           npm run native:build
