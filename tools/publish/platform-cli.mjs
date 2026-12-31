@@ -2,13 +2,20 @@
 /**
  * Publish CLI for the platform-specific Blitz C ABI native library.
  *
- * Ships a stripped `libblitz_capi.so` as an optional platform package so npm
- * consumers can link with `scriptc` without building the Rust workspace
- * themselves. npm tarballs are gzip-compressed, so the 18 MB stripped shared
- * object transfers as ~7.4 MB with no postinstall / decompression step.
+ * Ships a stripped shared library as an optional platform npm package so npm
+ * consumers can link with `scriptc` without building the Rust workspace.
+ * npm tarballs are gzip-compressed, so no postinstall / decompression step is
+ * needed on any platform.
+ *
+ * Supported targets:
+ *   linux-x64    -> libblitz_capi.so      (@blitzts/blitz-capi-linux-x64)
+ *   darwin-arm64 -> libblitz_capi.dylib   (@blitzts/blitz-capi-darwin-arm64)
+ *   darwin-x64   -> libblitz_capi.dylib   (@blitzts/blitz-capi-darwin-x64)
+ *   win32-x64    -> blitz_capi.dll        (@blitzts/blitz-capi-win32-x64)
  *
  * Usage:
  *   node tools/publish/platform-cli.mjs --pack
+ *   node tools/publish/platform-cli.mjs --platform darwin-arm64 --lib <path> --pack
  *   node tools/publish/platform-cli.mjs --scope @blitzts --version 0.1.0 --publish --yes
  */
 import fs from "node:fs";
@@ -17,10 +24,63 @@ import { spawnSync } from "node:child_process";
 import { npmPublish, normalizeScope, parsePublishArgs } from "./npm-utils.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
-const DEFAULT_LIB = path.join(ROOT, "target/release/libblitz_capi.so");
-const LIB_NAME = "libblitz_capi.so";
-const PLATFORM = "linux-x64";
-const SYSTEM_LIBRARIES = ["pthread", "dl", "m", "fontconfig"];
+
+const PLATFORMS = {
+  "linux-x64": {
+    os: ["linux"],
+    cpu: ["x64"],
+    libc: ["glibc"],
+    file: "libblitz_capi.so",
+    systemLibraries: ["pthread", "dl", "m", "fontconfig"],
+    strip: (file) => spawnSync("strip", [file], { encoding: "utf8" }),
+    verify: (buf) => {
+      const errors = [];
+      if (buf.subarray(0, 4).toString("hex") !== "7f454c46") errors.push("not an ELF file");
+      if (buf.readUInt16LE(16) !== 3) errors.push("not a shared object (ET_DYN)");
+      if (buf.readUInt16LE(18) !== 62) errors.push("not x86-64 (EM_X86_64)");
+      return errors;
+    },
+  },
+  "darwin-arm64": {
+    os: ["darwin"],
+    cpu: ["arm64"],
+    file: "libblitz_capi.dylib",
+    systemLibraries: ["pthread", "dl", "m"],
+    strip: (file) => spawnSync("strip", ["-x", file], { encoding: "utf8" }),
+    verify: (buf) => verifyMachO(buf, 0x0100000c, "arm64"),
+  },
+  "darwin-x64": {
+    os: ["darwin"],
+    cpu: ["x64"],
+    file: "libblitz_capi.dylib",
+    systemLibraries: ["pthread", "dl", "m"],
+    strip: (file) => spawnSync("strip", ["-x", file], { encoding: "utf8" }),
+    verify: (buf) => verifyMachO(buf, 0x01000007, "x86-64"),
+  },
+  "win32-x64": {
+    os: ["win32"],
+    cpu: ["x64"],
+    file: "blitz_capi.dll",
+    systemLibraries: [],
+    strip: null, // MSVC linkers do not ship GNU strip; emit the release DLL as-is.
+    verify: (buf) => {
+      const errors = [];
+      if (buf.subarray(0, 2).toString("latin1") !== "MZ") errors.push("not a PE/COFF DLL (missing MZ)");
+      const pe = buf.indexOf(Buffer.from("PE\0\0", "latin1"));
+      if (pe < 0 || pe + 6 > buf.length) errors.push("not a PE/COFF DLL (missing PE header)");
+      else if (buf.readUInt16LE(pe + 4) !== 0x8664) errors.push("not x86-64 (IMAGE_FILE_MACHINE_AMD64)");
+      return errors;
+    },
+  },
+};
+
+function verifyMachO(buf, expectedCpu, label) {
+  const errors = [];
+  const magic = buf.subarray(0, 4).toString("hex");
+  if (magic !== "cffaedfe" && magic !== "feedfacf") errors.push("not a 64-bit Mach-O dylib");
+  else if (buf.readUInt32LE(4) !== expectedCpu) errors.push(`not ${label}`);
+  return errors;
+}
 
 function readConst(name) {
   const text = fs.readFileSync(path.join(ROOT, "blitz-capi/src/abi.rs"), "utf8");
@@ -29,43 +89,39 @@ function readConst(name) {
   return Number(match[1]);
 }
 
-function verifyElfX64Shared(file) {
-  const buf = Buffer.alloc(20);
+function verifyHeader(file, verifier) {
+  const buf = Buffer.alloc(4096);
   const fd = fs.openSync(file, "r");
   try {
     fs.readSync(fd, buf, 0, buf.length, 0);
   } finally {
     fs.closeSync(fd);
   }
-  const errors = [];
-  if (buf.subarray(0, 4).toString("hex") !== "7f454c46") errors.push("not an ELF file");
-  if (buf.readUInt16LE(16) !== 3) errors.push("not a shared object (ET_DYN)");
-  if (buf.readUInt16LE(18) !== 62) errors.push("not x86-64 (EM_X86_64)");
-  return errors;
+  return verifier(buf);
 }
 
 function main() {
   const args = parsePublishArgs(process.argv, { version: "0.1.0" });
-  if (process.platform !== "linux" || process.arch !== "x64") {
-    throw new Error("This publisher only runs on linux-x64");
-  }
-  const srcLib = args.lib ? path.resolve(args.lib) : DEFAULT_LIB;
+  const platformKey = args.platform || `${process.platform}-${process.arch}`;
+  const target = PLATFORMS[platformKey];
+  if (!target) throw new Error(`Unsupported platform '${platformKey}'`);
+  const srcLib = args.lib ? path.resolve(args.lib) : path.join(ROOT, "target/release", target.file);
   if (!fs.existsSync(srcLib)) {
-    throw new Error(`Missing ${srcLib}: build it first with scripts/build.sh (cargo build --release -p blitz-capi)`);
+    throw new Error(`Missing ${srcLib}: build it first with cargo build --release -p blitz-capi`);
   }
   const scope = normalizeScope(args.scope);
-  const pkgName = scope ? `${scope}/blitz-capi-${PLATFORM}` : `blitz-capi-${PLATFORM}`;
-  const out = path.join(ROOT, `dist/npm/blitz-capi-${PLATFORM}`);
+  const pkgName = scope ? `${scope}/blitz-capi-${platformKey}` : `blitz-capi-${platformKey}`;
+  const out = path.join(ROOT, `dist/npm/blitz-capi-${platformKey}`);
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(out, { recursive: true });
 
-  const destLib = path.join(out, LIB_NAME);
+  const destLib = path.join(out, target.file);
   fs.copyFileSync(srcLib, destLib);
-  const strip = spawnSync("strip", [destLib], { encoding: "utf8" });
-  if (strip.status !== 0) {
-    throw new Error(`strip failed: ${(strip.stderr || "").trim()}`);
+  if (target.strip) {
+    const strip = target.strip(destLib);
+    if (strip.status !== 0) throw new Error(`strip failed: ${(strip.stderr || "").trim()}`);
   }
-  const errors = verifyElfX64Shared(destLib);
+  const errors = verifyHeader(destLib, target.verify);
   if (errors.length) throw new Error(`Invalid native library: ${errors.join(", ")}`);
 
   const abiVersion = readConst("ABI_VERSION");
@@ -73,25 +129,25 @@ function main() {
   const pkgJson = {
     name: pkgName,
     version: args.version,
-    description: "Blitz C ABI native shared library (Linux x64) for scriptc AOT programs.",
-    keywords: ["blitz", "capi", "native", "scriptc", "linux-x64"],
+    description: `Blitz C ABI native shared library (${platformKey}) for scriptc AOT programs.`,
+    keywords: ["blitz", "capi", "native", "scriptc", platformKey],
     homepage: "https://github.com/blitzts-projects/core",
     license: "MIT",
-    os: ["linux"],
-    cpu: ["x64"],
-    libc: ["glibc"],
-    files: [LIB_NAME, "README.md", "LICENSE"],
+    os: target.os,
+    cpu: target.cpu,
+    ...(target.libc ? { libc: target.libc } : {}),
+    files: [target.file, "README.md", "LICENSE"],
     blitzCapi: {
       abiVersion,
       ffiFormat,
-      library: LIB_NAME,
-      systemLibraries: SYSTEM_LIBRARIES,
+      library: target.file,
+      systemLibraries: target.systemLibraries,
       sourceRev: "c3884a0",
     },
     repository: {
       type: "git",
       url: "https://github.com/blitzts-projects/core.git",
-      directory: `dist/npm/blitz-capi-${PLATFORM}`,
+      directory: `dist/npm/blitz-capi-${platformKey}`,
     },
   };
   fs.writeFileSync(path.join(out, "package.json"), JSON.stringify(pkgJson, null, 2) + "\n");
@@ -99,16 +155,17 @@ function main() {
   fs.writeFileSync(
     path.join(out, "README.md"),
     `# ${pkgName}\n\n` +
-      `Stripped \`${LIB_NAME}\` for [Blitz](https://github.com/DioxusLabs/blitz) C ABI v${abiVersion} ` +
+      `${target.file} for [Blitz](https://github.com/DioxusLabs/blitz) C ABI v${abiVersion} ` +
       `(FFI format ${ffiFormat}), used by \`scriptc build --ffi\`.\n\n` +
-      `Installed automatically as an optional dependency of \`@blitzts/dom\` on Linux x64 (glibc).\n` +
+      `Installed automatically as an optional dependency of \`@blitzts/dom\` on ${platformKey}.\n` +
       `The \`vite-native-codemod\` CLI resolves this library automatically; to link manually set\n` +
-      `\`"libraries": ["<absolute-path>/node_modules/${pkgName}/${LIB_NAME}"]\` in \`ffi.json\`.\n\n` +
-      `System libraries: ${SYSTEM_LIBRARIES.join(", ")}. Generated by \`node tools/publish/platform-cli.mjs\`.\n`,
+      `\`"libraries": ["<absolute-path>/node_modules/${pkgName}/${target.file}"]\` in \`ffi.json\`.\n\n` +
+      `System libraries: ${target.systemLibraries.length ? target.systemLibraries.join(", ") : "(linked by Rust)"}. ` +
+      `Generated by \`node tools/publish/platform-cli.mjs\`.\n`,
   );
 
   const bytes = fs.statSync(destLib).size;
-  console.log(`Generated ${pkgName}@${args.version}: ${LIB_NAME} ${(bytes / 1024 / 1024).toFixed(1)} MB, ABI v${abiVersion}, FFI format ${ffiFormat}.`);
+  console.log(`Generated ${pkgName}@${args.version}: ${target.file} ${(bytes / 1024 / 1024).toFixed(1)} MB, ABI v${abiVersion}, FFI format ${ffiFormat}.`);
   if (!args.publish && !args.pack) {
     console.log(`\nNext: node tools/publish/platform-cli.mjs --pack   |   --scope ${scope} --access public --publish --yes`);
     return;
