@@ -61,31 +61,67 @@ jobs:
           Add-Type -AssemblyName System.Drawing
           Add-Type -TypeDefinition @'
           using System;
+          using System.Collections.Generic;
           using System.Runtime.InteropServices;
           using System.Text;
           public static class WinCap {
             [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
-            [DllImport("user32.dll", EntryPoint="FindWindowW", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string className, string windowName);
+            public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+            [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
+            [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+            [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
+            [DllImport("user32.dll", EntryPoint="GetWindowTextW", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int max);
             [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
             [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
             [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int cmd);
+            public static string Title(IntPtr hWnd) {
+              int len = GetWindowTextLength(hWnd);
+              if (len <= 0) return "";
+              var sb = new StringBuilder(len + 1);
+              GetWindowText(hWnd, sb, sb.Capacity);
+              return sb.ToString();
+            }
+            public static IntPtr FindByPid(uint pid) {
+              IntPtr found = IntPtr.Zero;
+              EnumWindows((hWnd, _) => {
+                uint p; GetWindowThreadProcessId(hWnd, out p);
+                if (p == pid && IsWindowVisible(hWnd) && GetWindowTextLength(hWnd) > 0) { found = hWnd; return false; }
+                return true;
+              }, IntPtr.Zero);
+              return found;
+            }
+            public static void DumpTitles() {
+              EnumWindows((hWnd, _) => {
+                if (IsWindowVisible(hWnd)) {
+                  uint p; GetWindowThreadProcessId(hWnd, out p);
+                  Console.WriteLine("VISIBLE hwnd=" + hWnd + " pid=" + p + " title=" + Title(hWnd));
+                }
+                return true;
+              }, IntPtr.Zero);
+            }
           }
           '@
-          $proc = Start-Process -FilePath "$env:GITHUB_WORKSPACE\my-app\dist\app.exe" -PassThru
+          $proc = Start-Process -FilePath "$env:GITHUB_WORKSPACE\my-app\dist\app.exe" -PassThru -RedirectStandardOutput "$env:GITHUB_WORKSPACE\app.out.log" -RedirectStandardError "$env:GITHUB_WORKSPACE\app.err.log"
           $hwnd = [IntPtr]::Zero
           for ($i = 0; $i -lt 40; $i++) {
             Start-Sleep -Milliseconds 250
-            $hwnd = [WinCap]::FindWindow($null, "Blitz Native Window - React")
+            $hwnd = [WinCap]::FindByPid([uint32]$proc.Id)
             if ($hwnd -ne [IntPtr]::Zero) { break }
+            if ($proc.HasExited) { break }
           }
-          if ($hwnd -eq [IntPtr]::Zero) { throw "Blitz native window not found" }
+          Write-Host "PROC exited=$($proc.HasExited) code=$(if ($proc.HasExited) { $proc.ExitCode } else { 'running' })"
+          [WinCap]::DumpTitles()
+          if (Test-Path "$env:GITHUB_WORKSPACE\app.out.log") { Write-Host "APP STDOUT:"; Get-Content "$env:GITHUB_WORKSPACE\app.out.log" -Tail 30 }
+          if (Test-Path "$env:GITHUB_WORKSPACE\app.err.log") { Write-Host "APP STDERR:"; Get-Content "$env:GITHUB_WORKSPACE\app.err.log" -Tail 30 }
+          if ($hwnd -eq [IntPtr]::Zero) { throw "Blitz native window not found for pid=$($proc.Id)" }
           [void][WinCap]::ShowWindow($hwnd, 9)
           [void][WinCap]::SetForegroundWindow($hwnd)
           Start-Sleep -Milliseconds 800
           $rect = New-Object WinCap+RECT
           [void][WinCap]::GetWindowRect($hwnd, [ref]$rect)
           $w = $rect.Right - $rect.Left; $h = $rect.Bottom - $rect.Top
-          Write-Host "WINDOW hwnd=$hwnd rect=$($rect.Left),$($rect.Top),$w,$h"
+          Write-Host "WINDOW hwnd=$hwnd title=$([WinCap]::Title($hwnd)) rect=$($rect.Left),$($rect.Top),$w,$h"
           $bmp = New-Object System.Drawing.Bitmap($w, $h)
           $g = [System.Drawing.Graphics]::FromImage($bmp)
           $g.CopyFromScreen($rect.Left, $rect.Top, 0, 0, (New-Object System.Drawing.Size($w, $h)))
