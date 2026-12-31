@@ -13,7 +13,7 @@ type blitz_animation_frame_callback = (arg0: number, arg1: number) => void;
 
 type blitz_resource_callback = (arg0: string, arg1: number) => void;
 
-/** Return the C ABI version (1). */
+/** Return the C ABI version (2). */
 declare function blitzAbiVersion(): number;
 /** Create an engine bound to the calling thread; returns an engine handle. */
 declare function blitzEngineCreate(): number;

@@ -141,7 +141,7 @@ fn c_abi_drives_dom_events_and_render() {
     REDRAWS.store(0, Ordering::SeqCst);
     LOGS.store(0, Ordering::SeqCst);
 
-    assert_eq!(blitz_capi::blitz_abi_version(), 1);
+    assert_eq!(blitz_capi::blitz_abi_version(), 2);
 
     let engine = blitz_capi::blitz_engine_create();
     assert_ne!(engine, 0);

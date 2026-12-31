@@ -199,7 +199,7 @@ use AbiType as T;
 use Param::{Callback as Cb, Context as Ctx, Value as V};
 
 bindings! {
-    "Return the C ABI version (1)."; blitzAbiVersion / blitz_abi_version () -> U32;
+    "Return the C ABI version (2)."; blitzAbiVersion / blitz_abi_version () -> U32;
     "Create an engine bound to the calling thread; returns an engine handle."; blitzEngineCreate / blitz_engine_create () -> U32;
     "Destroy an engine and all of its documents."; blitzEngineDestroy / blitz_engine_destroy (V(T::U32)) -> Void;
     "Register the retained engine-level DOM event callback."; blitzSetEventCallback / blitz_set_event_callback (V(T::U32), Cb(CallbackId::Event), Ctx(CallbackId::Event)) -> Void;
