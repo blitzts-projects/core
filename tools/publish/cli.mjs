@@ -12,7 +12,7 @@
  * Usage:
  *   node tools/publish/cli.mjs
  *   node tools/publish/cli.mjs --pack
- *   node tools/publish/cli.mjs --scope @blitzts --version 0.1.1 --publish --yes
+ *   node tools/publish/cli.mjs --scope @blitzts --version 0.1.2 --publish --yes
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -28,7 +28,7 @@ const IMPORT_RE = /(\bfrom\s*|\bimport\s*|\bimport\s*\()(["'])([^"']+)\2/g;
 function parseArgs(argv) {
   const args = {
     scope: "@blitzts",
-    version: "0.1.1",
+    version: "0.1.2",
     tag: "latest",
     registry: "",
     access: "public",
