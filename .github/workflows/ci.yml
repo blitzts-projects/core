@@ -28,12 +28,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: DioxusLabs/blitz
+          ref: c3884a0
+          path: upstream-blitz
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Install scriptc
         run: npm install -g scriptc
+      - name: Sync patch crates
+        run: python3 scripts/sync_patches.py --upstream upstream-blitz
       - name: Build Blitz C ABI
         run: cargo build -p blitz-capi --release
       - name: Run DOM regression suite
