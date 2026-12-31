@@ -27,7 +27,7 @@ const IMPORT_RE = /(\bfrom\s*|\bimport\s*|\bimport\s*\()(["'])([^"']+)\2/g;
 
 function parseArgs(argv) {
   return parsePublishArgs(argv, {
-    version: "0.1.2",
+    version: "0.1.5",
     platformVersion: "0.1.0",
   });
 }
