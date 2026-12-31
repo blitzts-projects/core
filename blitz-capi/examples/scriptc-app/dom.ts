@@ -215,6 +215,29 @@ export class BlitzEvent {
   key: number;
   modifiers: number;
   defaultPrevented: boolean = false;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+  button: number = 0;
+  buttons: number = 0;
+  detail: number = 0;
+  screenX: number = 0;
+  screenY: number = 0;
+  pageX: number = 0;
+  pageY: number = 0;
+  relatedTarget: BlitzNode | null = null;
+  isPrimary: boolean = false;
+  pointerId: number = 0;
+  pointerType: string = "";
+  pressure: number = 0;
+  charCode: number = 0;
+  which: number = 0;
+  bubbles: boolean = true;
+  cancelable: boolean = true;
+  eventPhase: number = 0;
+  isTrusted: boolean = true;
+  timeStamp: number = 0;
   /** Populated for `popstate` events. */
   state: unknown = null;
   /** Populated for `hashchange` events. */
@@ -239,16 +262,16 @@ export class BlitzEvent {
     this.clientY = clientY;
     this.key = key;
     this.modifiers = modifiers;
+    this.altKey = (modifiers & MOD_ALT) !== 0;
+    this.ctrlKey = (modifiers & MOD_CONTROL) !== 0;
+    this.metaKey = (modifiers & MOD_META) !== 0;
+    this.shiftKey = (modifiers & MOD_SHIFT) !== 0;
     this.state = state;
     this.oldURL = oldURL;
     this.newURL = newURL;
   }
-  get altKey(): boolean { return (this.modifiers & MOD_ALT) !== 0; }
-  get ctrlKey(): boolean { return (this.modifiers & MOD_CONTROL) !== 0; }
-  get metaKey(): boolean { return (this.modifiers & MOD_META) !== 0; }
-  get shiftKey(): boolean { return (this.modifiers & MOD_SHIFT) !== 0; }
-  preventDefault(): void { this.defaultPrevented = true; }
-  stopPropagation(): void {}
+  preventDefault: () => void = () => { this.defaultPrevented = true; };
+  stopPropagation: () => void = () => {};
 }
 
 export type EventListener = (event: BlitzEvent) => void;

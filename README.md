@@ -7,7 +7,7 @@
 ```
 scriptc 编译的原生可执行文件 (main.ts)
   ├── dom.ts / canvas2d.ts        浏览器风格 API（句柄式，无 JS DOM 树）
-  └── ffi.json (155 个 C ABI 函数)
+  └── ffi.json (158 个 C ABI 函数)
         └── libblitz_capi.a  ← 本仓库 blitz-capi
               ├── Blitz 上游 (git rev c3884a0)
               └── [patch] blitz-dom / blitz-paint  ← patches/blitz-canvas-bitmap.patch
@@ -76,7 +76,14 @@ scriptc build main.ts --ffi ffi.json -o /tmp/main
 | `canvas-pattern-shadow.ts` | `createPattern` 平铺、`setTransform`、阴影 |
 | `canvas-animation.ts` | `requestAnimationFrame` 驱动的 12 帧动画 |
 
-`ffi.json` 链接 `target/release/libblitz_capi.a`，系统库为 `pthread`、`dl`、`m`、`fontconfig`。
+`ffi.json` 链接 `target/release/libblitz_capi.a`，系统库为 `pthread`、`dl`、`m`、`fontconfig`。使用 scriptc 0.6.1 实测时，若 `ffi.json` 中 `libraries[0]` 的相对路径触发 `SC5001 ENOENT`，可改为绝对路径。
+
+`BlitzEvent` 的修饰键与鼠标字段（`altKey` / `ctrlKey` / `metaKey` / `shiftKey` / `button` / `buttons` / `detail` 等）均为构造时赋值的实例字段，`preventDefault` / `stopPropagation` 为实例函数字段而非原型方法：scriptc 按实例字段布局做静态校验，getter 与原型方法在跨包调用时会被误判为缺失字段或静态绑定到错误的接受者类型。`history-demo.ts` 在 scriptc 0.6.1 下 coverage 为 1663/1663（100% static），原生二进制运行输出：
+
+```text
+render: https://app.example.com/ title: Home
+history length: 1
+```
 
 ## API 概览
 
