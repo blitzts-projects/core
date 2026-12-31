@@ -490,6 +490,11 @@ export class BlitzNode {
     return cloned;
   }
 
+  /** DOM identity is the C handle, not the JS wrapper object. */
+  isSameNode(other: BlitzNode | null): boolean {
+    return other !== null && this.handle === other.handle;
+  }
+
   contains(other: BlitzNode | null): boolean {
     let h = other === null ? 0 : other.handle;
     while (h !== 0) {
