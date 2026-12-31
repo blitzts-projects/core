@@ -22,3 +22,5 @@ jobs:
         run: npm --prefix tools/css-compile ci
       - name: Verify precompiled demo CSS is up to date
         run: node tools/css-compile/cli.mjs --out blitz-capi/examples/scriptc-app/css-demo.generated.ts --check blitz-capi/examples/scriptc-app/css-demo.css
+      - name: Verify Web location/history behaviour
+        run: node tools/history-test/cli.mjs

@@ -21,7 +21,7 @@ import { spawnSync } from "node:child_process";
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const SRC = path.join(ROOT, "blitz-capi/examples/scriptc-app");
 const OUT = path.join(ROOT, "dist/npm/dom");
-const SOURCE_FILES = ["dom.ts", "canvas2d.ts"];
+const SOURCE_FILES = ["dom.ts", "canvas2d.ts", "history.ts"];
 const REFERENCE_LINE = '/// <reference path="./blitz.d.ts" />\n';
 const IMPORT_RE = /(\bfrom\s*|\bimport\s*|\bimport\s*\()(["'])([^"']+)\2/g;
 
@@ -194,7 +194,7 @@ function main() {
   const ffi = JSON.parse(fs.readFileSync(path.join(SRC, "ffi.json"), "utf8"));
   ffi.libraries = [];
   fs.writeFileSync(path.join(OUT, "ffi.json"), JSON.stringify(ffi, null, 2) + "\n");
-  fs.writeFileSync(path.join(OUT, "index.ts"), `import "./blitz-abi.ts";\nexport * from "./dom.ts";\nexport * from "./canvas2d.ts";\n`);
+  fs.writeFileSync(path.join(OUT, "index.ts"), `import "./blitz-abi.ts";\nexport * from "./dom.ts";\nexport * from "./canvas2d.ts";\nexport * from "./history.ts";\n`);
   fs.copyFileSync(path.join(ROOT, "LICENSE"), path.join(OUT, "LICENSE"));
 
   const pkgJson = {

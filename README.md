@@ -68,6 +68,7 @@ scriptc build main.ts --ffi ffi.json -o /tmp/main
 |---|---|
 | `main.ts` | 最小 DOM 入口，`document.createElement` + 样式 + 事件 |
 | `css-demo.ts` | 作者样式表：`init({ css })` + 兄弟选择器 + `:hover` / `:active` + 级联 |
+| `history-demo.ts` | Web 语义 `window.location` / `window.history` 路由：`pushState` + `popstate` |
 | `dashboards.ts` | 三页 dashboard（overview / analytics / tasks），含交互 |
 | `canvas-smoke.ts` | Canvas 2D 最小端到端验证 |
 | `canvas-demo.ts` | 渐变、路径、clip、变换、文字、`drawImage`、`getImageData/putImageData` |
@@ -79,7 +80,8 @@ scriptc build main.ts --ffi ffi.json -o /tmp/main
 
 ## API 概览
 
-- **DOM**：`document.createElement/appendChild/removeChild/insertBefore`、`textContent`、`id`、`className`、`classList`、`setAttribute`、`style.*`、`addEventListener`、`getBoundingClientRect`、`click`、`document.getElementById`、`document.defaultView`、`BlitzDocument.resolve/render/savePng`、`BlitzDocument.dispatchPointer`（驱动 `:hover` / `:active`）。
+- **DOM**：`document.createElement/appendChild/removeChild/insertBefore`、`textContent`、`id`、`className`、`classList`、`setAttribute`、`style.*`、`addEventListener`、`getBoundingClientRect`、`click`、`document.getElementById`、`document.defaultView`、`document.location`、`document.URL`、`document.baseURI`、`BlitzDocument.resolve/render/savePng`、`BlitzDocument.dispatchPointer`（驱动 `:hover` / `:active`）。
+- **Location / History（Web 语义）**：`window.location`（`href`、`origin`、`protocol`、`host`、`hostname`、`port`、`pathname`、`search`、`hash`、`username`、`password`、`assign`、`replace`、`reload`、`toString`）与 `window.history`（`length`、`state`、`scrollRestoration`、`pushState`、`replaceState`、`back`、`forward`、`go`）；`window.addEventListener/removeEventListener/dispatchEvent` 支持 `popstate` / `hashchange`。由 `history.ts` 维护历史栈并通过 `blitzDocumentSetBaseUrl` 同步到 C ABI。
 - **CSS 样式表**：`init({ html, css })` / `createDocument({ html, css })` 将 `css` 作为作者样式表注入 `<style>`，由 Blitz + Stylo 解析并计算级联，支持完整选择器、伪类、媒体查询与优先级；`window.getComputedStyle(el)` 读取级联后的计算样式。
 - **Canvas 2D**：完整标准 2D 表面——路径与 `Path2D`（含 SVG `d` 与椭圆弧）、`CanvasGradient`、`CanvasPattern`、`ImageData`、`DOMMatrix`、`TextMetrics`、`drawImage`、`getImageData/putImageData`、变换、状态栈、裁剪、合成、阴影、文本布局。
 - **帧与时钟**：`requestAnimationFrame` / `cancelAnimationFrame`、`performance.now()`、`window.runAnimationFrame(now?)`。每帧由宿主驱动（调用 `document.resolve(now)` 会先派发 rAF，再 flush Canvas、解析样式布局、派发事件），回调内新注册的 rAF 排到下一帧。
@@ -98,6 +100,35 @@ node tools/css-compile/cli.mjs --out blitz-capi/examples/scriptc-app/css-demo.ge
 ```
 
 生成的常量直接传给 `init({ html, css: APP_CSS })`；scriptc 将字符串编译进二进制只读段，无运行时文件 IO。CI 使用 `--check` 校验生成物与源文件同步。
+
+## Web 语义 Location / History 与路由
+
+`history.ts` 在 `BlitzWindow` 上提供 Web 兼容的 `window.location` 与 `window.history`，`document.location === window.location`，`document.URL` / `document.baseURI` 反映当前条目。历史栈（URL + state）由 scriptc 侧维护，每次导航都通过 `blitzDocumentSetBaseUrl` 同步到 C ABI，无需改动 Rust 层。
+
+```ts
+import { init, document, window } from "./dom.ts";
+
+init({ html: "<!doctype html><html><head><title>App</title></head><body></body></html>",
+       url: "https://app.example.com/" });
+
+window.addEventListener("popstate", (event) => {
+  // event.state 为 pushState / replaceState 传入的状态
+  render(window.location.pathname, event.state);
+});
+
+// 路由跳转（同源），不派发 popstate
+window.history.pushState({ tab: "users" }, "", "/users?tab=all");
+window.history.replaceState({ tab: "all" }, "", "/users");
+// 浏览器后退 / 前进语义，派发 popstate（hash 变化时同时派发 hashchange）
+window.history.back();
+```
+
+- `location` 支持 `href`、`origin`、`protocol`、`host`、`hostname`、`port`、`pathname`、`search`、`hash`、`username`、`password` 读写，以及 `assign`、`replace`、`reload`、`toString`；URL 解析是纯字符串实现，不依赖宿主 `URL` 全局。
+- `history` 支持 `length`、`state`、`scrollRestoration`、`pushState`、`replaceState`、`back`、`forward`、`go`；`pushState` / `replaceState` 强制同源，跨源抛 `SecurityError`。
+- `init({ url })` / `createDocument({ url })` 指定初始 URL，默认为 `http://localhost/`（loopback origin，便于直接 `pushState({}, "", "/path")`）。每个文档句柄有独立历史栈，多文档互不干扰。
+- **与浏览器的差异**：Blitz 没有网络加载器，`location.assign` / `location.replace` / `location.href =` 不会重新解析 HTML，而是更新当前 URL 并派发 `popstate`（hash 变化时另派发 `hashchange`）通知路由；`reload()` 仅派发 `popstate`；`scrollRestoration` 仅作兼容字段，不执行滚动恢复。
+
+行为回归测试：`node tools/history-test/cli.mjs`（使用 Node 原生 TS 类型剥离 + C ABI stub，无需 Rust 产物）。
 
 ## 发布 DOM 包（原生 TS，`@blitzts/dom`）
 
