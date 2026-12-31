@@ -6,8 +6,9 @@
 //!
 //! Objects here are lightweight handles holding only integer C handles. No
 //! second DOM tree is kept on the scriptc side: parent/child/sibling accessors
-//! query the C ABI on demand and return fresh handles, and DOM identity is the
-//! C handle (`a.handle === b.handle`), not JS object identity.
+//! and layout metrics query the C ABI on demand. Wrappers are interned by
+//! (doc, handle) so `a === b` holds for the same C node, while all state is
+//! read live from Rust. Removed subtrees are evicted from the interning cache.
 
 import { CanvasRenderingContext2D } from "./canvas2d.ts";
 import {
@@ -98,11 +99,45 @@ function camelToKebab(name: string): string {
   return out;
 }
 
+/// Intern wrappers by (doc, handle) so JS object identity matches C node identity.
+/// Handles are allocated per document, so `doc` must be part of the key.
+const nodeCache = new Map<number, Map<number, BlitzNode>>();
+
+function putNode(node: BlitzNode): void {
+  let byHandle = nodeCache.get(node.doc);
+  if (byHandle === undefined) {
+    byHandle = new Map<number, BlitzNode>();
+    nodeCache.set(node.doc, byHandle);
+  }
+  byHandle.set(node.handle, node);
+}
+
+function forgetSubtree(handle: number, doc: number): void {
+  if (handle === 0) return;
+  const children: number[] = [];
+  let child = blitzNodeFirstChild(handle);
+  while (child !== 0) {
+    children.push(child);
+    child = blitzNodeNextSibling(child);
+  }
+  for (let i = 0; i < children.length; i++) forgetSubtree(children[i], doc);
+  const byHandle = nodeCache.get(doc);
+  if (byHandle !== undefined) byHandle.delete(handle);
+}
+
 function wrap(handle: number, doc: number): BlitzNode | null {
   if (handle === 0) return null;
-  if (blitzNodeIsElement(handle)) return new BlitzElement(handle, doc);
-  if (blitzNodeIsText(handle)) return new BlitzText(handle, doc);
-  return new BlitzNode(handle, doc);
+  const byHandle = nodeCache.get(doc);
+  if (byHandle !== undefined) {
+    const existing = byHandle.get(handle);
+    if (existing !== undefined) return existing;
+  }
+  let node: BlitzNode;
+  if (blitzNodeIsElement(handle)) node = new BlitzElement(handle, doc);
+  else if (blitzNodeIsText(handle)) node = new BlitzText(handle, doc);
+  else node = new BlitzNode(handle, doc);
+  putNode(node);
+  return node;
 }
 
 function listenerKey(handle: number, type: string): string {
@@ -464,6 +499,7 @@ export class BlitzNode {
   }
 
   removeChild(child: BlitzNode): BlitzNode {
+    forgetSubtree(child.handle, this.doc);
     blitzNodeRemoveChild(this.handle, child.handle);
     return child;
   }
@@ -1131,17 +1167,23 @@ export class BlitzDocument {
   createElement(tagName: string): BlitzElement {
     const handle = blitzNodeCreateElement(this.handle, tagName);
     if (handle === 0) throw new Error("createElement failed: " + tagName);
-    return new BlitzElement(handle, this.handle);
+    const el = new BlitzElement(handle, this.handle);
+    putNode(el);
+    return el;
   }
   createTextNode(data: string): BlitzText {
     const handle = blitzNodeCreateText(this.handle, data);
     if (handle === 0) throw new Error("createTextNode failed");
-    return new BlitzText(handle, this.handle);
+    const text = new BlitzText(handle, this.handle);
+    putNode(text);
+    return text;
   }
   createComment(data: string): BlitzComment {
     const handle = blitzNodeCreateComment(this.handle, data);
     if (handle === 0) throw new Error("createComment failed");
-    return new BlitzComment(handle, this.handle);
+    const comment = new BlitzComment(handle, this.handle);
+    putNode(comment);
+    return comment;
   }
   createDocumentFragment(): BlitzDocumentFragment {
     return new BlitzDocumentFragment(this.handle);
@@ -1195,6 +1237,7 @@ export class BlitzDocument {
     blitzDocumentDispatchPointer(this.handle, kind, x, y, button, modifiers);
   }
   destroy(): void {
+    nodeCache.delete(this.handle);
     blitzDocumentDestroy(this.handle);
   }
 }
@@ -1244,6 +1287,7 @@ export function init(options: DocumentOptions = {}): BlitzDocument {
   if (ownedEngine !== 0) {
     blitzEngineDestroy(ownedEngine);
     ownedEngine = 0;
+    nodeCache.clear();
     listeners.clear();
     clearHistoryStates();
     frameCallbacks.clear();
