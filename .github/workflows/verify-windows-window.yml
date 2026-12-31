@@ -37,7 +37,7 @@ jobs:
           npm run native:build
           $entry = ".native/src/browser.tsx"
           $src = Get-Content -Raw $entry
-          $src = $src.Replace('import { init, document } from "@blitzts/dom";', 'import { init, document, showWindow } from "@blitzts/dom";')
+          $src = 'import { showWindow } from "@blitzts/dom";' + "`n" + $src
           $src += "`nshowWindow(`"Blitz Native Window - React`");`n"
           Set-Content -NoNewline -Path $entry -Value $src
           Copy-Item "node_modules/@blitzts/blitz-capi-win32-x64/blitz_capi.dll" "dist/blitz_capi.dll" -Force
