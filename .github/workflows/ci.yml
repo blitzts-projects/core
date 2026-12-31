@@ -38,7 +38,7 @@ jobs:
         with:
           node-version: '22'
       - name: Install scriptc
-        run: npm install -g scriptc
+        run: npm install -g scriptc@0.6.1
       - name: Install fontconfig development files
         run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
       - name: Sync patch crates
