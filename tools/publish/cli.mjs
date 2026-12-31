@@ -24,6 +24,7 @@ const OUT = path.join(ROOT, "dist/npm/dom");
 const SOURCE_FILES = ["dom.ts", "canvas2d.ts", "history.ts"];
 const REFERENCE_LINE = '/// <reference path="./blitz.d.ts" />\n';
 const IMPORT_RE = /(\bfrom\s*|\bimport\s*|\bimport\s*\()(["'])([^"']+)\2/g;
+const CAPI_PLATFORMS = ["linux-x64", "darwin-arm64", "darwin-x64", "win32-x64"];
 
 function parseArgs(argv) {
   return parsePublishArgs(argv, {
@@ -71,8 +72,8 @@ with no runtime file IO.
 The package includes \`ffi.json\` with all C ABI bindings (158 functions) and
 system libraries; \`libraries\` is intentionally empty because the Blitz native
 library is platform-specific. npm installs the matching optional dependency
-\`${capiPkgName}@${capiVersion}\` (Linux x64 \`.so\`, macOS \`.dylib\`, Windows
-\`.dll\`), and \`vite-native-codemod\` resolves it automatically into
+(\`${capiPkgName}@${capiVersion}\` and its darwin-arm64 / darwin-x64 / win32-x64
+siblings: \`.so\`, \`.dylib\`, \`.dll\`), and \`vite-native-codemod\` resolves it automatically into
 \`.native/ffi.json\` during \`--build\`.
 
 To link manually, point \`libraries\` at the installed shared library:
@@ -175,9 +176,12 @@ function main() {
     main: "./index.ts",
     types: "./index.ts",
     scriptc: { source: true },
-    optionalDependencies: {
-      [capiPkgName]: args.platformVersion,
-    },
+    optionalDependencies: Object.fromEntries(
+      CAPI_PLATFORMS.map((platform) => [
+        scope ? `${scope}/blitz-capi-${platform}` : `blitz-capi-${platform}`,
+        args.platformVersion,
+      ]),
+    ),
     exports: {
       ".": "./index.ts",
       "./dom": "./dom.ts",
@@ -195,7 +199,7 @@ function main() {
   };
   fs.writeFileSync(path.join(OUT, "package.json"), JSON.stringify(pkgJson, null, 2) + "\n");
   fs.writeFileSync(path.join(OUT, "README.md"), readmeFor(pkgName, args.version, capiPkgName, args.platformVersion));
-  console.log(`Generated ${pkgName}@${args.version}: ${ffi.functions.length} C ABI bindings, optional ${capiPkgName}@${args.platformVersion}.`);
+  console.log(`Generated ${pkgName}@${args.version}: ${ffi.functions.length} C ABI bindings, ${CAPI_PLATFORMS.length} optional platform libraries @${args.platformVersion}.`);
 
   if (args.verify) {
     const { errors, fileCount, jsCount } = verify(OUT, pkgJson);
