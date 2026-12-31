@@ -924,11 +924,11 @@ export class BlitzWindow {
   readonly location: BlitzLocation;
   readonly history: BlitzHistory;
   readonly document: BlitzDocument;
-  constructor(doc: number, engine: number, url: string = DEFAULT_BASE_URL, owner?: BlitzDocument) {
+  constructor(doc: number, engine: number, url: string = DEFAULT_BASE_URL, owner: BlitzDocument) {
     this.doc = doc;
     this.engine = engine;
     this.performance = performance;
-    this.document = owner === undefined ? (undefined as unknown as BlitzDocument) : owner;
+    this.document = owner;
     const nav = createNavigation(doc, url, (payload) => {
       const event = new BlitzEvent(
         payload.type, null, null, 0, 0, 0, 0,
