@@ -46,15 +46,16 @@ jobs:
             [DllImport("gdi32.dll")] public static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
             [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr obj);
             [DllImport("user32.dll")] public static extern bool FillRect(IntPtr dc, ref RECT rect, IntPtr brush);
-            public static WndProc Proc = (hWnd, msg, wParam, lParam) => DefWindowProc(hWnd, msg, wParam, lParam);
+            [DllImport("kernel32.dll", CharSet = CharSet.Auto)] public static extern IntPtr GetModuleHandle(string lpModuleName);
+            public static readonly WndProc Proc = (hWnd, msg, wParam, lParam) => DefWindowProc(hWnd, msg, wParam, lParam);
           }
           '@
           $wc = New-Object WinProbe+WNDCLASS
           $wc.lpfnWndProc = [Runtime.InteropServices.Marshal]::GetFunctionPointerForDelegate([WinProbe+WndProc][WinProbe]::Proc)
-          $wc.hInstance = [IntPtr]::Zero
+          $wc.hInstance = [WinProbe]::GetModuleHandle($null)
           $wc.lpszClassName = "BlitzProbeWindow"
           $wc.hbrBackground = [IntPtr]::Zero
-          [void][WinProbe]::RegisterClass([ref]$wc)
+          if (-not [WinProbe]::RegisterClass([ref]$wc)) { throw "RegisterClass failed: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
           $hwnd = [WinProbe]::CreateWindowEx(0, "BlitzProbeWindow", "Blitz Native Window Probe", 0x00CF0000, 100, 80, 640, 480, [IntPtr]::Zero, [IntPtr]::Zero, [IntPtr]::Zero, [IntPtr]::Zero)
           if ($hwnd -eq [IntPtr]::Zero) { throw "CreateWindowEx failed: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
           [void][WinProbe]::ShowWindow($hwnd, 9)
