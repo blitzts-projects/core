@@ -1,0 +1,202 @@
+//! Bridging `blitz-dom`'s `EventDriver` to scriptc retained callbacks.
+//!
+//! Events are collected while `EventDriver` holds `&mut BaseDocument` and
+//! delivered to the scriptc closures only after the driver returns and the
+//! document borrow has been released. That makes it safe for a scriptc
+//! listener to call back into any `blitz_*` C ABI function and mutate the DOM.
+
+use blitz_dom::{Document, EventDriver, EventHandler};
+use blitz_traits::events::{DomEvent, DomEventData, EventState};
+
+use crate::state::{
+    Callback, Engine, EventFn, Handle, ListenerFn, NodeMap, State, emit_redraw, with_state,
+};
+
+#[derive(Clone, Debug)]
+pub struct QueuedEvent {
+    pub engine: Handle,
+    pub doc: Handle,
+    pub target: Handle,
+    pub chain: Vec<Handle>,
+    pub name: String,
+    pub x: f32,
+    pub y: f32,
+    pub key: u32,
+    pub modifiers: u32,
+}
+
+pub(crate) struct Collector<'a> {
+    engine: Handle,
+    doc: Handle,
+    nodes: &'a NodeMap,
+    out: &'a mut Vec<QueuedEvent>,
+    redraw: &'a mut bool,
+}
+
+impl EventHandler for Collector<'_> {
+    fn handle_event(
+        &mut self,
+        chain: &[blitz_dom::NodeId],
+        event: &mut DomEvent,
+        _doc: &mut dyn Document,
+        event_state: &mut EventState,
+    ) {
+        if event_state.redraw_is_requested() {
+            *self.redraw = true;
+        }
+        let mut handles = Vec::with_capacity(chain.len());
+        for &id in chain {
+            if let Some(h) = self.nodes.node_id_to_handle(id) {
+                handles.push(h);
+            }
+        }
+        let Some(target) = self.nodes.node_id_to_handle(event.target) else {
+            return;
+        };
+        let (x, y, key, modifiers) = event_payload(event);
+        self.out.push(QueuedEvent {
+            engine: self.engine,
+            doc: self.doc,
+            target,
+            chain: handles,
+            name: event.name().to_string(),
+            x,
+            y,
+            key,
+            modifiers,
+        });
+    }
+}
+
+fn event_payload(event: &DomEvent) -> (f32, f32, u32, u32) {
+    match &event.data {
+        DomEventData::Click(p)
+        | DomEventData::AuxClick(p)
+        | DomEventData::DoubleClick(p)
+        | DomEventData::ContextMenu(p)
+        | DomEventData::PointerDown(p)
+        | DomEventData::PointerUp(p)
+        | DomEventData::PointerMove(p)
+        | DomEventData::PointerOver(p)
+        | DomEventData::PointerOut(p)
+        | DomEventData::PointerEnter(p)
+        | DomEventData::PointerLeave(p)
+        | DomEventData::MouseDown(p)
+        | DomEventData::MouseUp(p)
+        | DomEventData::MouseMove(p)
+        | DomEventData::MouseOver(p)
+        | DomEventData::MouseOut(p)
+        | DomEventData::MouseEnter(p)
+        | DomEventData::MouseLeave(p) => {
+            (p.client_x(), p.client_y(), p.button as u32, p.mods.bits())
+        }
+        DomEventData::KeyDown(k) | DomEventData::KeyUp(k) | DomEventData::KeyPress(k) => {
+            (0.0, 0.0, k.key_code(), k.modifiers.bits())
+        }
+        _ => (0.0, 0.0, 0, 0),
+    }
+}
+
+/// Run `drive` with a collecting `EventDriver`, then deliver all queued events
+/// to scriptc callbacks once the document borrow has been released.
+pub(crate) fn drive_events(
+    engine: Handle,
+    doc_handle: Handle,
+    drive: impl for<'a> FnOnce(&mut EventDriver<Collector<'a>>),
+) {
+    let collected = with_state(|s: &mut State| {
+        let engine_state = s.engines.get_mut(&engine)?;
+        let ds = engine_state.docs.get_mut(&doc_handle)?;
+        let mut out = Vec::new();
+        let mut redraw = false;
+        {
+            let collector = Collector {
+                engine,
+                doc: doc_handle,
+                nodes: &ds.nodes,
+                out: &mut out,
+                redraw: &mut redraw,
+            };
+            let mut driver = EventDriver::new(&mut ds.doc, collector);
+            drive(&mut driver);
+        }
+        Some((out, redraw))
+    });
+    if let Some((events, redraw)) = collected {
+        with_state(|s| {
+            if let Some(engine) = s.engines.get_mut(&engine) {
+                engine.pending_events.extend(events);
+                engine.pending_redraw |= redraw;
+            }
+        });
+    }
+    flush_events();
+    emit_redraw(engine, doc_handle);
+}
+
+/// Deliver queued events to the engine-level callback and node listeners.
+pub fn flush_events() {
+    loop {
+        let event = with_state(|s| {
+            for engine in s.engines.values_mut() {
+                if !engine.pending_events.is_empty() {
+                    return Some(engine.pending_events.remove(0));
+                }
+            }
+            None
+        });
+        let Some(event) = event else {
+            break;
+        };
+        let name = event.name.as_bytes();
+
+        let engine_cb: Option<Callback<EventFn>> = with_state(|s| {
+            s.engines
+                .get(&event.engine)
+                .and_then(Engine::event_callback)
+        });
+        if let Some(cb) = engine_cb {
+            (cb.func)(
+                event.engine,
+                event.doc,
+                event.target,
+                name.as_ptr(),
+                name.len(),
+                event.x,
+                event.y,
+                event.key,
+                event.modifiers,
+                cb.ctx,
+            );
+        }
+
+        // Collect matching listeners before invoking any of them so that the
+        // callbacks may freely mutate the document and listener table.
+        let listeners: Vec<Callback<ListenerFn>> = with_state(|s| {
+            let Some(engine) = s.engines.get(&event.engine) else {
+                return Vec::new();
+            };
+            let Some(ds) = engine.docs.get(&event.doc) else {
+                return Vec::new();
+            };
+            event
+                .chain
+                .iter()
+                .filter_map(|&node| ds.listeners.get(&(node, event.name.clone())).copied())
+                .collect()
+        });
+        for cb in listeners {
+            (cb.func)(
+                event.doc,
+                event.target,
+                name.as_ptr(),
+                name.len(),
+                event.x,
+                event.y,
+                event.key,
+                event.modifiers,
+                cb.ctx,
+            );
+        }
+    }
+}

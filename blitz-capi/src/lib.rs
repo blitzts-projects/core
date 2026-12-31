@@ -1,0 +1,136 @@
+//! C ABI for the Blitz browser engine.
+//!
+//! Blitz is built as a native library (`libblitz_capi.a` / `libblitz_capi.so`)
+//! so that a `scriptc`-compiled program with `main` is the executable subject:
+//! scriptc calls `blitz_*` through `--ffi ffi.json`, and Blitz delivers DOM
+//! events back to scriptc through retained callbacks.
+//!
+//! All calls must happen on the thread that created the engine (see
+//! [`state`]). Strings are UTF-8 `(const uint8_t *, size_t)` spans; string and
+//! numeric results are written into caller-owned buffers, so no ownership or
+//! allocator crosses the boundary.
+//!
+//! # Usage
+//!
+//! 1. Build the native library: `cargo build -p blitz-capi --release`.
+//! 2. Generate `include/blitz.h`, `blitz.d.ts` and `ffi.json`:
+//!    `cargo run -p blitz-capi --example gen_bindings`.
+//!    The manifest's `libraries` entry points at `target/release/libblitz_capi.a`.
+//! 3. Compile a `scriptc` program with a `main` function against the manifest:
+//!    `scriptc build main.ts --ffi ffi.json -o app`. The resulting binary is
+//!    the executable subject and links Blitz as a C ABI library.
+//!
+//! See `examples/scriptc-app/main.ts` for a full program that parses HTML,
+//! resolves layout, synthesizes a click, handles it in a retained callback,
+//! mutates the DOM and renders to an RGBA buffer.
+
+mod abi;
+mod canvas;
+mod document;
+mod events;
+mod frame;
+mod node;
+mod state;
+
+pub use abi::{BINDINGS, STATIC_LIB_RELATIVE, c_header, ffi_manifest, typescript_declarations};
+pub use canvas::*;
+pub use document::*;
+pub use frame::*;
+pub use node::*;
+
+use std::ffi::c_void;
+
+use state::{Callback, Handle, State, with_state};
+
+/// Wrap every C ABI export so no Rust panic can unwind across the FFI boundary.
+macro_rules! c_fn {
+    ($(#[$meta:meta])* $name:ident ( $($arg:ident : $ty:ty),* $(,)? ) -> $ret:ty $body:block) => {
+        $(#[$meta])*
+        #[unsafe(no_mangle)]
+        #[allow(clippy::not_unsafe_ptr_arg_deref)]
+        pub extern "C" fn $name( $($arg: $ty),* ) -> $ret {
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| $body)) {
+                Ok(value) => value,
+                Err(_) => {
+                    crate::state::emit_log(concat!("blitz-capi: panic in ", stringify!($name)));
+                    <$ret>::default()
+                }
+            }
+        }
+    };
+}
+pub(crate) use c_fn;
+
+c_fn! {
+    /// Return the C ABI version.
+    blitz_abi_version() -> u32 {
+        abi::ABI_VERSION
+    }
+}
+
+c_fn! {
+    /// Create an engine bound to the calling thread.
+    blitz_engine_create() -> Handle {
+        with_state(State::insert_engine)
+    }
+}
+
+c_fn! {
+    /// Destroy an engine and all documents owned by it.
+    blitz_engine_destroy(engine: Handle) -> () {
+        with_state(|s| {
+            s.engines.remove(&engine);
+        });
+    }
+}
+
+c_fn! {
+    /// Register the retained engine-level DOM event callback.
+    blitz_set_event_callback(
+        engine: Handle,
+        func: Option<extern "C" fn(Handle, Handle, Handle, *const u8, usize, f32, f32, u32, u32, *mut c_void)>,
+        ctx: *mut c_void,
+    ) -> () {
+        if let Some(func) = func {
+            with_state(|s| {
+                if let Some(e) = s.engines.get_mut(&engine) {
+                    e.event_callback = Some(Callback { func, ctx });
+                }
+            });
+        }
+    }
+}
+
+c_fn! {
+    /// Register the retained log callback.
+    blitz_set_log_callback(
+        engine: Handle,
+        func: Option<extern "C" fn(*const u8, usize, *mut c_void)>,
+        ctx: *mut c_void,
+    ) -> () {
+        if let Some(func) = func {
+            with_state(|s| {
+                if let Some(e) = s.engines.get_mut(&engine) {
+                    e.log_callback = Some(Callback { func, ctx });
+                }
+            });
+        }
+    }
+}
+
+c_fn! {
+    /// Register the retained redraw-request callback.
+    blitz_set_redraw_callback(
+        engine: Handle,
+        func: Option<extern "C" fn(Handle, *mut c_void)>,
+        ctx: *mut c_void,
+    ) -> () {
+        if let Some(func) = func {
+            with_state(|s| {
+                if let Some(e) = s.engines.get_mut(&engine) {
+                    e.redraw_callback = Some(Callback { func, ctx });
+                }
+            });
+        }
+    }
+}

@@ -1,0 +1,37 @@
+[package]
+name = "blitz-capi"
+description = "C ABI for the Blitz browser engine, for linking from scriptc-compiled programs"
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+categories.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+[lib]
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+default = ["cpu-render"]
+cpu-render = ["dep:anyrender_vello_cpu"]
+
+[dependencies]
+anyrender = { workspace = true }
+anyrender_vello_cpu = { workspace = true, optional = true }
+bytemuck = { workspace = true }
+kurbo = { workspace = true }
+parley = { workspace = true }
+peniko = { workspace = true }
+blitz-dom = { workspace = true, features = ["default"] }
+blitz-html = { workspace = true }
+blitz-paint = { workspace = true }
+blitz-traits = { workspace = true }
+keyboard-types = { workspace = true }
+log = "0.4"
+png = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+blitz-dom = { workspace = true }

@@ -1,0 +1,566 @@
+//! DOM node C ABI exports.
+
+use std::ffi::c_void;
+
+use blitz_dom::{LocalName, NodeData, QualName, local_name, ns};
+
+use crate::c_fn;
+use crate::document::find_doc;
+use crate::state::{
+    Callback, ERR_NOT_FOUND, Handle, ListenerFn, in_str, out_slice, with_state, write_bytes,
+};
+
+c_fn! {
+    /// Write the node's tag name into `out`.
+    blitz_node_tag(node: Handle, out: *mut u8, cap: usize) -> i32 {
+        let tag = find_in_all(|ds| {
+            let id = ds.id(node)?;
+            let n = ds.doc.get_node(id)?;
+            n.data.downcast_element().map(|e| e.name.local.to_string())
+        });
+        match tag {
+            Some(tag) => write_bytes(tag.as_bytes(), out, cap),
+            None => ERR_NOT_FOUND,
+        }
+    }
+}
+
+/// Look up a node across all live documents. Used by node-level exports where
+/// the C signature receives only a node handle.
+fn find_in_all<R>(f: impl Fn(&mut crate::state::DocumentState) -> Option<R>) -> Option<R> {
+    with_state(|s| {
+        for engine in s.engines.values_mut() {
+            for ds in engine.docs.values_mut() {
+                if let Some(value) = f(ds) {
+                    return Some(value);
+                }
+            }
+        }
+        None
+    })
+}
+
+c_fn! {
+    /// Write the node's `id` attribute into `out`.
+    blitz_node_id(node: Handle, out: *mut u8, cap: usize) -> i32 {
+        let value = find_in_all(|ds| {
+            let n = ds.doc.get_node(ds.id(node)?)?;
+            n.attr(local_name!("id")).map(str::to_string)
+        });
+        match value {
+            Some(value) => write_bytes(value.as_bytes(), out, cap),
+            None => ERR_NOT_FOUND,
+        }
+    }
+}
+
+c_fn! {
+    /// Write the node's text content into `out`.
+    blitz_node_text(node: Handle, out: *mut u8, cap: usize) -> i32 {
+        let value = find_in_all(|ds| {
+            let n = ds.doc.get_node(ds.id(node)?)?;
+            Some(n.text_content())
+        });
+        match value {
+            Some(value) => write_bytes(value.as_bytes(), out, cap),
+            None => ERR_NOT_FOUND,
+        }
+    }
+}
+
+c_fn! {
+    /// Replace the node's text content.
+    blitz_node_set_text(node: Handle, text_ptr: *const u8, text_len: usize) -> () {
+        let Some(text) = (unsafe { in_str(text_ptr, text_len) }) else {
+            return;
+        };
+        find_in_all(|ds| {
+            let id = ds.id(node)?;
+            let is_text_like = matches!(
+                ds.doc.get_node(id).map(|n| &n.data),
+                Some(NodeData::Text(_) | NodeData::Comment { .. })
+            );
+            let mut mutr = ds.doc.mutate();
+            if is_text_like {
+                mutr.set_node_text(id, text);
+            } else {
+                for child in mutr.child_ids(id) {
+                    mutr.remove_node(child);
+                }
+                if !text.is_empty() {
+                    let text_id = mutr.create_text_node(text);
+                    mutr.append_children(id, &[text_id]);
+                }
+            }
+            mutr.flush();
+            Some(())
+        });
+    }
+}
+
+c_fn! {
+    /// Write the node's serialized inner HTML into `out`.
+    blitz_node_inner_html(node: Handle, out: *mut u8, cap: usize) -> i32 {
+        let html = find_in_all(|ds| {
+            let id = ds.id(node)?;
+            let mut html = String::new();
+            for child_id in &ds.doc.get_node(id)?.children {
+                if let Some(child) = ds.doc.get_node(*child_id) {
+                    child.write_outer_html(&mut html);
+                }
+            }
+            Some(html)
+        });
+        match html {
+            Some(html) => write_bytes(html.as_bytes(), out, cap),
+            None => ERR_NOT_FOUND,
+        }
+    }
+}
+
+c_fn! {
+    /// Replace the node's inner HTML.
+    blitz_node_set_inner_html(node: Handle, html_ptr: *const u8, html_len: usize) -> () {
+        let Some(html) = (unsafe { in_str(html_ptr, html_len) }) else {
+            return;
+        };
+        find_in_all(|ds| {
+            let id = ds.id(node)?;
+            let mut mutr = ds.doc.mutate();
+            for child in mutr.child_ids(id) {
+                mutr.remove_node(child);
+            }
+            mutr.set_inner_html(id, html);
+            mutr.flush();
+            Some(())
+        });
+    }
+}
+
+c_fn! {
+    /// Write an attribute value into `out`.
+    blitz_node_get_attribute(
+        node: Handle,
+        name_ptr: *const u8,
+        name_len: usize,
+        out: *mut u8,
+        cap: usize,
+    ) -> i32 {
+        let Some(name) = (unsafe { in_str(name_ptr, name_len) }) else {
+            return ERR_NOT_FOUND;
+        };
+        let value = find_in_all(|ds| {
+            let n = ds.doc.get_node(ds.id(node)?)?;
+            n.attr(LocalName::from(name)).map(str::to_string)
+        });
+        match value {
+            Some(value) => write_bytes(value.as_bytes(), out, cap),
+            None => ERR_NOT_FOUND,
+        }
+    }
+}
+
+c_fn! {
+    /// Set an attribute on the node.
+    blitz_node_set_attribute(
+        node: Handle,
+        name_ptr: *const u8,
+        name_len: usize,
+        value_ptr: *const u8,
+        value_len: usize,
+    ) -> () {
+        let (Some(name), Some(value)) = (
+            unsafe { in_str(name_ptr, name_len) },
+            unsafe { in_str(value_ptr, value_len) },
+        ) else {
+            return;
+        };
+        find_in_all(|ds| {
+            let id = ds.id(node)?;
+            let mut mutr = ds.doc.mutate();
+            mutr.set_attribute(id, QualName::new(None, ns!(), LocalName::from(name)), value);
+            mutr.flush();
+            Some(())
+        });
+    }
+}
+
+c_fn! {
+    /// Remove an attribute from the node.
+    blitz_node_remove_attribute(node: Handle, name_ptr: *const u8, name_len: usize) -> () {
+        let Some(name) = (unsafe { in_str(name_ptr, name_len) }) else {
+            return;
+        };
+        find_in_all(|ds| {
+            let id = ds.id(node)?;
+            let mut mutr = ds.doc.mutate();
+            mutr.clear_attribute(
+                id,
+                QualName::new(None, ns!(), LocalName::from(name)),
+            );
+            mutr.flush();
+            Some(())
+        });
+    }
+}
+
+c_fn! {
+    /// Set an inline style property.
+    blitz_node_set_style(
+        node: Handle,
+        name_ptr: *const u8,
+        name_len: usize,
+        value_ptr: *const u8,
+        value_len: usize,
+    ) -> () {
+        let (Some(name), Some(value)) = (
+            unsafe { in_str(name_ptr, name_len) },
+            unsafe { in_str(value_ptr, value_len) },
+        ) else {
+            return;
+        };
+        find_in_all(|ds| {
+            let id = ds.id(node)?;
+            let mut mutr = ds.doc.mutate();
+            mutr.set_style_property(id, name, value);
+            mutr.flush();
+            Some(())
+        });
+    }
+}
+
+c_fn! {
+    /// Remove an inline style property.
+    blitz_node_remove_style(node: Handle, name_ptr: *const u8, name_len: usize) -> () {
+        let Some(name) = (unsafe { in_str(name_ptr, name_len) }) else {
+            return;
+        };
+        find_in_all(|ds| {
+            let id = ds.id(node)?;
+            let mut mutr = ds.doc.mutate();
+            mutr.remove_style_property(id, name);
+            mutr.flush();
+            Some(())
+        });
+    }
+}
+
+c_fn! {
+    /// Write a computed style property value into `out`.
+    blitz_node_computed_style(
+        node: Handle,
+        name_ptr: *const u8,
+        name_len: usize,
+        out: *mut u8,
+        cap: usize,
+    ) -> i32 {
+        let Some(name) = (unsafe { in_str(name_ptr, name_len) }) else {
+            return ERR_NOT_FOUND;
+        };
+        let value = find_in_all(|ds| {
+            let id = ds.id(node)?;
+            ds.doc.resolve_at_frame_time();
+            Some(ds.doc.resolved_style_value(id, &name.trim().to_ascii_lowercase()))
+        });
+        match value {
+            Some(value) => write_bytes(value.as_bytes(), out, cap),
+            None => ERR_NOT_FOUND,
+        }
+    }
+}
+
+c_fn! {
+    /// Return the parent node handle, or 0.
+    blitz_node_parent(node: Handle) -> Handle {
+        find_in_all(|ds| {
+            let id = ds.id(node)?;
+            let parent = ds.doc.mutate().parent_id(id)?;
+            ds.handle(parent);
+            ds.nodes.node_id_to_handle(parent)
+        })
+        .unwrap_or(0)
+    }
+}
+
+c_fn! {
+    /// Return the first child node handle, or 0.
+    blitz_node_first_child(node: Handle) -> Handle {
+        find_in_all(|ds| {
+            let id = ds.id(node)?;
+            let child = *ds.doc.mutate().child_ids(id).first()?;
+            ds.handle(child);
+            ds.nodes.node_id_to_handle(child)
+        })
+        .unwrap_or(0)
+    }
+}
+
+c_fn! {
+    /// Return the last child node handle, or 0.
+    blitz_node_last_child(node: Handle) -> Handle {
+        find_in_all(|ds| {
+            let id = ds.id(node)?;
+            let child = *ds.doc.mutate().child_ids(id).last()?;
+            ds.handle(child);
+            ds.nodes.node_id_to_handle(child)
+        })
+        .unwrap_or(0)
+    }
+}
+
+c_fn! {
+    /// Return the previous sibling node handle, or 0.
+    blitz_node_previous_sibling(node: Handle) -> Handle {
+        find_in_all(|ds| {
+            let id = ds.id(node)?;
+            let mutr = ds.doc.mutate();
+            let parent = mutr.parent_id(id)?;
+            let siblings = mutr.child_ids(parent);
+            let prev = siblings[..siblings.iter().position(|&c| c == id)?]
+                .last()
+                .copied()?;
+            drop(mutr);
+            ds.handle(prev);
+            ds.nodes.node_id_to_handle(prev)
+        })
+        .unwrap_or(0)
+    }
+}
+
+c_fn! {
+    /// Return the next sibling node handle, or 0.
+    blitz_node_next_sibling(node: Handle) -> Handle {
+        find_in_all(|ds| {
+            let id = ds.id(node)?;
+            let mutr = ds.doc.mutate();
+            let parent = mutr.parent_id(id)?;
+            let siblings = mutr.child_ids(parent);
+            let next = *siblings.get(siblings.iter().position(|&c| c == id)? + 1)?;
+            drop(mutr);
+            ds.handle(next);
+            ds.nodes.node_id_to_handle(next)
+        })
+        .unwrap_or(0)
+    }
+}
+
+c_fn! {
+    /// Create an element in `doc`.
+    blitz_node_create_element(doc: Handle, tag_ptr: *const u8, tag_len: usize) -> Handle {
+        let Some(tag) = (unsafe { in_str(tag_ptr, tag_len) }) else {
+            return 0;
+        };
+        with_state(|s| {
+            let Some(ds) = find_doc(s, doc) else {
+                return 0;
+            };
+            let id = {
+                let mut mutr = ds.doc.mutate();
+                let id = mutr.create_element(
+                    QualName::new(None, ns!(html), LocalName::from(tag)),
+                    Vec::new(),
+                );
+                mutr.flush();
+                id
+            };
+            ds.handle(id)
+        })
+    }
+}
+
+c_fn! {
+    /// Create a text node in `doc`.
+    blitz_node_create_text(doc: Handle, text_ptr: *const u8, text_len: usize) -> Handle {
+        let Some(text) = (unsafe { in_str(text_ptr, text_len) }) else {
+            return 0;
+        };
+        with_state(|s| {
+            let Some(ds) = find_doc(s, doc) else {
+                return 0;
+            };
+            let id = {
+                let mut mutr = ds.doc.mutate();
+                let id = mutr.create_text_node(text);
+                mutr.flush();
+                id
+            };
+            ds.handle(id)
+        })
+    }
+}
+
+c_fn! {
+    /// Create a comment node in `doc`.
+    blitz_node_create_comment(doc: Handle, text_ptr: *const u8, text_len: usize) -> Handle {
+        let Some(text) = (unsafe { in_str(text_ptr, text_len) }) else {
+            return 0;
+        };
+        with_state(|s| {
+            let Some(ds) = find_doc(s, doc) else {
+                return 0;
+            };
+            let id = {
+                let mut mutr = ds.doc.mutate();
+                let id = mutr.create_comment_node(text);
+                mutr.flush();
+                id
+            };
+            ds.handle(id)
+        })
+    }
+}
+
+c_fn! {
+    /// Append `child` to `parent`.
+    blitz_node_append_child(parent: Handle, child: Handle) -> () {
+        find_in_all(|ds| {
+            let (p, c) = (ds.id(parent)?, ds.id(child)?);
+            let mut mutr = ds.doc.mutate();
+            mutr.remove_node(c);
+            mutr.append_children(p, &[c]);
+            mutr.flush();
+            Some(())
+        });
+    }
+}
+
+c_fn! {
+    /// Insert `child` before `before` under `parent` (0 appends).
+    blitz_node_insert_before(parent: Handle, child: Handle, before: Handle) -> () {
+        find_in_all(|ds| {
+            let (p, c) = (ds.id(parent)?, ds.id(child)?);
+            let b = if before == 0 { None } else { ds.id(before) };
+            let mut mutr = ds.doc.mutate();
+            mutr.remove_node(c);
+            if before == 0 {
+                mutr.append_children(p, &[c]);
+            } else if let Some(b) = b {
+                mutr.insert_nodes_before(b, &[c]);
+            }
+            mutr.flush();
+            Some(())
+        });
+    }
+}
+
+c_fn! {
+    /// Remove `child` from `parent`.
+    blitz_node_remove_child(parent: Handle, child: Handle) -> () {
+        find_in_all(|ds| {
+            let (p, c) = (ds.id(parent)?, ds.id(child)?);
+            let mut mutr = ds.doc.mutate();
+            if mutr.child_ids(p).contains(&c) {
+                mutr.remove_node(c);
+                mutr.flush();
+            }
+            Some(())
+        });
+    }
+}
+
+c_fn! {
+    /// Deep-clone a node.
+    blitz_node_clone(node: Handle) -> Handle {
+        find_in_all(|ds| {
+            let id = ds.id(node)?;
+            let cloned = ds.doc.mutate().deep_clone_node(id);
+            ds.handle(cloned);
+            ds.nodes.node_id_to_handle(cloned)
+        })
+        .unwrap_or(0)
+    }
+}
+
+c_fn! {
+    /// Write layout bounds `[x, y, width, height]` as 4 f32 into `out`.
+    blitz_node_bounds(node: Handle, out: *mut u8, cap: usize) -> bool {
+        if cap < 16 {
+            return false;
+        }
+        let bounds = find_in_all(|ds| {
+            let id = ds.id(node)?;
+            let n = ds.doc.get_node(id)?;
+            let pos = n.absolute_position(0.0, 0.0);
+            let size = n.final_layout().size;
+            Some([pos.x, pos.y, size.width, size.height])
+        });
+        let Some(bounds) = bounds else {
+            return false;
+        };
+        // SAFETY: caller promised `out` has at least `cap >= 16` writable bytes.
+        let bytes = unsafe { out_slice(out, 16) };
+        for (i, value) in bounds.iter().enumerate() {
+            bytes[i * 4..i * 4 + 4].copy_from_slice(&value.to_ne_bytes());
+        }
+        true
+    }
+}
+
+c_fn! {
+    /// Return true if the node is an element.
+    blitz_node_is_element(node: Handle) -> bool {
+        find_in_all(|ds| {
+            let id = ds.id(node)?;
+            Some(matches!(ds.doc.get_node(id)?.data, NodeData::Element(_)))
+        })
+        .unwrap_or(false)
+    }
+}
+
+c_fn! {
+    /// Return true if the node is a text node.
+    blitz_node_is_text(node: Handle) -> bool {
+        find_in_all(|ds| {
+            let id = ds.id(node)?;
+            Some(matches!(ds.doc.get_node(id)?.data, NodeData::Text(_)))
+        })
+        .unwrap_or(false)
+    }
+}
+
+c_fn! {
+    /// Register a retained DOM event listener on `node` for `event`.
+    blitz_node_add_event_listener(
+        node: Handle,
+        event_ptr: *const u8,
+        event_len: usize,
+        func: Option<extern "C" fn(Handle, Handle, *const u8, usize, f32, f32, u32, u32, *mut c_void)>,
+        ctx: *mut c_void,
+    ) -> () {
+        let (Some(event), Some(func)) = (
+            unsafe { in_str(event_ptr, event_len) },
+            func,
+        ) else {
+            return;
+        };
+        with_state(|s| {
+            for engine in s.engines.values_mut() {
+                for ds in engine.docs.values_mut() {
+                    if ds.id(node).is_some() {
+                        ds.listeners.insert(
+                            (node, event.to_string()),
+                            Callback::<ListenerFn> { func, ctx },
+                        );
+                        return;
+                    }
+                }
+            }
+        });
+    }
+}
+
+c_fn! {
+    /// Remove the retained DOM event listener registered on `node` for `event`.
+    blitz_node_remove_event_listener(node: Handle, event_ptr: *const u8, event_len: usize) -> () {
+        let Some(event) = (unsafe { in_str(event_ptr, event_len) }) else {
+            return;
+        };
+        with_state(|s| {
+            for engine in s.engines.values_mut() {
+                for ds in engine.docs.values_mut() {
+                    ds.listeners.remove(&(node, event.to_string()));
+                }
+            }
+        });
+    }
+}

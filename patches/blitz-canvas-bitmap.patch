@@ -1,0 +1,141 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index c439668..2179111 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -758,6 +758,27 @@ dependencies = [
+  "url",
+ ]
+ 
++[[package]]
++name = "blitz-capi"
++version = "0.3.0-beta.8"
++dependencies = [
++ "anyrender",
++ "anyrender_vello_cpu",
++ "blitz-dom",
++ "blitz-html",
++ "blitz-paint",
++ "blitz-traits",
++ "bytemuck",
++ "keyboard-types",
++ "kurbo",
++ "log",
++ "parley",
++ "peniko",
++ "png 0.18.1",
++ "serde",
++ "serde_json",
++]
++
+ [[package]]
+ name = "blitz-chrome-devtools-frontend"
+ version = "0.1.0"
+diff --git a/Cargo.toml b/Cargo.toml
+index e6aa8f8..af28c01 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -7,6 +7,7 @@ members = [
+     "packages/blitz-net",
+     "packages/blitz-paint",
+     "packages/blitz-vibey-script",
++    "packages/blitz-capi",
+     "packages/blitz-shell",
+     "packages/blitz-vibey-cdp-server",
+     "packages/blitz",
+diff --git a/packages/blitz-dom/src/mutator.rs b/packages/blitz-dom/src/mutator.rs
+index 9fa575b..3fb57a9 100644
+--- a/packages/blitz-dom/src/mutator.rs
++++ b/packages/blitz-dom/src/mutator.rs
+@@ -8,6 +8,7 @@ use std::collections::HashSet;
+ use std::mem;
+ use std::ops::{Deref, DerefMut};
+ use std::range::Range;
++use std::sync::Arc;
+ 
+ use crate::layout::damage::ALL_DAMAGE;
+ use crate::net::{ResourceHandler, StylesheetHandler};
+@@ -1570,13 +1571,39 @@ impl<'doc> DocumentMutator<'doc> {
+             if let Ok(custom_paint_source_id) = raw_src.parse::<u64>() {
+                 self.recompute_is_animating = true;
+                 let canvas_data = SpecialElementData::Canvas(CanvasData {
+-                    custom_paint_source_id,
++                    custom_paint_source_id: Some(custom_paint_source_id),
++                    bitmap: None,
+                 });
+                 node.element_data_mut().unwrap().special_data = canvas_data;
+             }
+         }
+     }
+ 
++    /// Attach an RGBA8 bitmap to a `<canvas>` element so it paints as a
++    /// replaced element, participating in normal stacking, clipping and
++    /// transforms.
++    pub fn set_canvas_bitmap(
++        &mut self,
++        node_id: NodeId,
++        width: u32,
++        height: u32,
++        data: Arc<Vec<u8>>,
++    ) {
++        let node = &mut self.doc.nodes[node_id];
++        let Some(element) = node.element_data_mut() else {
++            return;
++        };
++        let custom_paint_source_id = element.canvas_data().and_then(|c| c.custom_paint_source_id);
++        element.special_data = SpecialElementData::Canvas(CanvasData {
++            custom_paint_source_id,
++            bitmap: Some(Arc::new(crate::node::RasterImageData::new(
++                width, height, data,
++            ))),
++        });
++        node.set_restyle_hint(RestyleHint::RESTYLE_STYLE_ATTRIBUTE);
++        self.mutations_occurred = true;
++    }
++
+     fn process_button_input(&mut self, target_id: NodeId) {
+         let node = &self.doc.nodes[target_id];
+         let Some(data) = node.element_data() else {
+diff --git a/packages/blitz-dom/src/node/element.rs b/packages/blitz-dom/src/node/element.rs
+index 697ecc7..1a31749 100644
+--- a/packages/blitz-dom/src/node/element.rs
++++ b/packages/blitz-dom/src/node/element.rs
+@@ -631,6 +631,11 @@ impl ElementData {
+         }
+     }
+ 
++    /// RGBA8 bitmap backing this element's Canvas 2D context, if any.
++    pub fn canvas_bitmap(&self) -> Option<&RasterImageData> {
++        self.canvas_data()?.bitmap.as_deref()
++    }
++
+     pub fn sub_doc_data(&self) -> Option<&dyn Document> {
+         match &self.special_data {
+             SpecialElementData::SubDocument(data) => Some(data.as_ref()),
+@@ -983,7 +988,9 @@ impl ImageResourceData {
+ 
+ #[derive(Debug, Clone)]
+ pub struct CanvasData {
+-    pub custom_paint_source_id: u64,
++    pub custom_paint_source_id: Option<u64>,
++    /// RGBA8 straight-alpha bitmap backing a Canvas 2D context.
++    pub bitmap: Option<Arc<RasterImageData>>,
+ }
+ 
+ impl std::fmt::Debug for SpecialElementData {
+diff --git a/packages/blitz-paint/src/render.rs b/packages/blitz-paint/src/render.rs
+index ed6cc62..a07326b 100644
+--- a/packages/blitz-paint/src/render.rs
++++ b/packages/blitz-paint/src/render.rs
+@@ -1411,7 +1411,11 @@ impl ElementCx<'_, '_> {
+     }
+ 
+     fn draw_image(&self, scene: &mut impl PaintScene) {
+-        if let Some(image) = self.element.raster_image_data() {
++        if let Some(image) = self
++            .element
++            .raster_image_data()
++            .or_else(|| self.element.canvas_bitmap())
++        {
+             let content_box = self.frame.content_box();
+             if content_box.width() <= 0.0 || content_box.height() <= 0.0 {
+                 return;

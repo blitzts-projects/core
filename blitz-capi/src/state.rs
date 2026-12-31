@@ -1,0 +1,284 @@
+//! Thread-local engine state behind the C ABI.
+//!
+//! `blitz-dom`'s `BaseDocument` is not `Send` (it holds trait objects such as
+//! `HtmlParserProvider`), so the C ABI is intentionally single-threaded: all
+//! calls must happen on the thread that created the engine, which is also the
+//! thread scriptc runs `main` and dispatches retained callbacks on.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::ffi::c_void;
+use std::time::Instant;
+
+use blitz_dom::{BaseDocument, NodeId};
+
+use crate::events::QueuedEvent;
+
+pub type Handle = u32;
+
+/// Error codes returned by C ABI functions that report failures.
+pub const ERR_NOT_FOUND: i32 = -1;
+pub const ERR_BUFFER_TOO_SMALL: i32 = -2;
+pub const ERR_RENDER_FAILED: i32 = -4;
+
+pub type EventFn =
+    extern "C" fn(Handle, Handle, Handle, *const u8, usize, f32, f32, u32, u32, *mut c_void);
+pub type ListenerFn =
+    extern "C" fn(Handle, Handle, *const u8, usize, f32, f32, u32, u32, *mut c_void);
+pub type LogFn = extern "C" fn(*const u8, usize, *mut c_void);
+pub type RedrawFn = extern "C" fn(Handle, *mut c_void);
+/// `(request id, DOMHighResTimeStamp in ms, ctx)`.
+pub type AnimationFrameFn = extern "C" fn(Handle, f64, *mut c_void);
+
+std::thread_local! {
+    static CLOCK_ORIGIN: Instant = Instant::now();
+}
+
+/// Monotonic millisecond clock shared by `performance.now()` and rAF timestamps.
+pub fn now_ms() -> f64 {
+    CLOCK_ORIGIN.with(|origin| origin.elapsed().as_secs_f64() * 1000.0)
+}
+
+#[derive(Clone, Copy)]
+pub struct Callback<F> {
+    pub func: F,
+    pub ctx: *mut c_void,
+}
+
+/// Bidirectional mapping between stable C handles and `blitz-dom` `NodeId`s.
+#[derive(Default)]
+pub struct NodeMap {
+    to_id: HashMap<Handle, NodeId>,
+    to_handle: HashMap<NodeId, Handle>,
+    next: Handle,
+}
+
+impl NodeMap {
+    pub fn insert(&mut self, id: NodeId) -> Handle {
+        if let Some(&handle) = self.to_handle.get(&id) {
+            return handle;
+        }
+        self.next = self.next.wrapping_add(1).max(1);
+        let handle = self.next;
+        self.to_handle.insert(id, handle);
+        self.to_id.insert(handle, id);
+        handle
+    }
+
+    pub fn node_id(&self, handle: Handle) -> Option<NodeId> {
+        self.to_id.get(&handle).copied()
+    }
+
+    pub fn node_id_to_handle(&self, id: NodeId) -> Option<Handle> {
+        self.to_handle.get(&id).copied()
+    }
+}
+
+pub struct DocumentState {
+    pub engine: Handle,
+    pub doc: BaseDocument,
+    pub nodes: NodeMap,
+    pub url: Option<String>,
+    /// `(node handle, event name)` → registered scriptc listener.
+    pub listeners: HashMap<(Handle, String), Callback<ListenerFn>>,
+}
+
+impl DocumentState {
+    pub fn new(engine: Handle, doc: BaseDocument, url: Option<String>) -> Self {
+        let mut nodes = NodeMap::default();
+        let root = doc.root_node().id;
+        nodes.insert(root);
+        Self {
+            engine,
+            doc,
+            nodes,
+            url,
+            listeners: HashMap::new(),
+        }
+    }
+
+    pub fn handle(&mut self, id: NodeId) -> Handle {
+        self.nodes.insert(id)
+    }
+
+    pub fn id(&self, handle: Handle) -> Option<NodeId> {
+        self.nodes.node_id(handle)
+    }
+}
+
+pub struct Engine {
+    pub docs: HashMap<Handle, DocumentState>,
+    pub next_doc: Handle,
+    pub event_callback: Option<Callback<EventFn>>,
+    pub log_callback: Option<Callback<LogFn>>,
+    pub redraw_callback: Option<Callback<RedrawFn>>,
+    pub animation_frame_callback: Option<Callback<AnimationFrameFn>>,
+    pub pending_redraw: bool,
+    pub pending_events: Vec<QueuedEvent>,
+    /// rAF requests queued for the next frame, in registration order.
+    pub raf_pending: Vec<Handle>,
+    /// IDs cancelled while their frame batch is being dispatched.
+    pub raf_cancelled: HashSet<Handle>,
+    pub raf_running: bool,
+    pub next_raf_id: Handle,
+}
+
+impl Engine {
+    fn new() -> Self {
+        Self {
+            docs: HashMap::new(),
+            next_doc: 0,
+            event_callback: None,
+            log_callback: None,
+            redraw_callback: None,
+            animation_frame_callback: None,
+            pending_redraw: false,
+            pending_events: Vec::new(),
+            raf_pending: Vec::new(),
+            raf_cancelled: HashSet::new(),
+            raf_running: false,
+            next_raf_id: 0,
+        }
+    }
+
+    pub fn event_callback(&self) -> Option<Callback<EventFn>> {
+        self.event_callback
+    }
+
+    pub fn insert_doc(&mut self, state: DocumentState) -> Handle {
+        self.next_doc = self.next_doc.wrapping_add(1).max(1);
+        let handle = self.next_doc;
+        self.docs.insert(handle, state);
+        handle
+    }
+
+    pub fn request_animation_frame(&mut self) -> Handle {
+        self.next_raf_id = self.next_raf_id.wrapping_add(1).max(1);
+        let id = self.next_raf_id;
+        self.raf_pending.push(id);
+        id
+    }
+
+    pub fn cancel_animation_frame(&mut self, id: Handle) {
+        if self.raf_running {
+            self.raf_cancelled.insert(id);
+        } else {
+            self.raf_pending.retain(|&pending| pending != id);
+            self.raf_cancelled.remove(&id);
+        }
+    }
+
+    /// Take the current frame's request batch, marking a dispatch in progress.
+    ///
+    /// Requests registered by a callback land in `raf_pending` for the next frame.
+    pub fn take_animation_frame_batch(&mut self) -> Vec<Handle> {
+        if self.raf_running {
+            return Vec::new();
+        }
+        let batch = std::mem::take(&mut self.raf_pending);
+        if !batch.is_empty() {
+            self.raf_running = true;
+        }
+        batch
+    }
+}
+
+/// Report a diagnostic to every registered log callback.
+pub fn emit_log(message: &str) {
+    with_state(|s| {
+        for engine in s.engines.values() {
+            if let Some(cb) = engine.log_callback {
+                (cb.func)(message.as_ptr(), message.len(), cb.ctx);
+            }
+        }
+    });
+}
+
+/// Signal a redraw request to the document's engine callback.
+pub fn emit_redraw(engine: Handle, doc: Handle) {
+    let callback = with_state(|s| {
+        let engine = s.engines.get_mut(&engine)?;
+        if !engine.pending_redraw {
+            return None;
+        }
+        engine.pending_redraw = false;
+        engine.redraw_callback
+    });
+    if let Some(cb) = callback {
+        (cb.func)(doc, cb.ctx);
+    }
+}
+
+#[derive(Default)]
+pub struct State {
+    pub engines: HashMap<Handle, Engine>,
+    pub next_engine: Handle,
+    pub canvases: HashMap<Handle, crate::canvas::CanvasSurface>,
+    pub gradients: HashMap<Handle, peniko::Gradient>,
+    pub paths: HashMap<Handle, kurbo::BezPath>,
+    pub patterns: HashMap<Handle, crate::canvas::CanvasPatternData>,
+    pub next_canvas: Handle,
+    pub next_gradient: Handle,
+    pub next_path: Handle,
+    pub next_pattern: Handle,
+}
+
+impl State {
+    pub fn insert_engine(&mut self) -> Handle {
+        self.next_engine = self.next_engine.wrapping_add(1).max(1);
+        let handle = self.next_engine;
+        self.engines.insert(handle, Engine::new());
+        handle
+    }
+}
+
+std::thread_local! {
+    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+pub fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
+    STATE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let state = guard.get_or_insert_with(State::default);
+        f(state)
+    })
+}
+
+/// Write `bytes` into a caller-owned buffer, returning the byte count or
+/// [`ERR_BUFFER_TOO_SMALL`].
+pub fn write_bytes(bytes: &[u8], out: *mut u8, cap: usize) -> i32 {
+    if out.is_null() || cap < bytes.len() {
+        return ERR_BUFFER_TOO_SMALL;
+    }
+    // SAFETY: caller promises `out` points to at least `cap` writable bytes.
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len());
+    }
+    bytes.len() as i32
+}
+
+/// Borrow a caller-owned writable buffer with a known capacity.
+///
+/// # Safety
+/// `ptr` must point to at least `len` writable bytes (or be null when `len == 0`).
+pub unsafe fn out_slice<'a>(ptr: *mut u8, len: usize) -> &'a mut [u8] {
+    if ptr.is_null() || len == 0 {
+        &mut []
+    } else {
+        // SAFETY: upheld by the caller.
+        unsafe { std::slice::from_raw_parts_mut(ptr, len) }
+    }
+}
+
+/// Borrow a caller-owned UTF-8 input span.
+///
+/// # Safety
+/// `ptr` must point to at least `len` readable bytes (or be null when `len == 0`).
+pub unsafe fn in_str<'a>(ptr: *const u8, len: usize) -> Option<&'a str> {
+    if ptr.is_null() {
+        return if len == 0 { Some("") } else { None };
+    }
+    // SAFETY: upheld by the caller.
+    let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+    std::str::from_utf8(bytes).ok()
+}
