@@ -208,11 +208,12 @@ async function testDomIntegration() {
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "blitzts-history-test-"));
   try {
-    for (const name of ["dom.ts", "canvas2d.ts", "history.ts"]) {
+    for (const name of ["dom.ts", "canvas2d.ts", "history.ts", "mutations.ts"]) {
       const text = fs.readFileSync(path.join(srcDir, name), "utf8")
         .replace(/^\/\/\/ <reference path=.*\n/m, "")
         .replaceAll('"./canvas2d.ts"', '"./canvas2d.mjs"')
-        .replaceAll('"./history.ts"', '"./history.mjs"');
+        .replaceAll('"./history.ts"', '"./history.mjs"')
+        .replaceAll('"./mutations.ts"', '"./mutations.mjs"');
       fs.writeFileSync(path.join(tmp, name.replace(/\.ts$/, ".mjs")), stripTypeScriptTypes(text, { mode: "strip" }));
     }
     const dom = await import(pathToFileURL(path.join(tmp, "dom.mjs")).href);
