@@ -24,3 +24,19 @@ jobs:
         run: node tools/css-compile/cli.mjs --out blitz-capi/examples/scriptc-app/css-demo.generated.ts --check blitz-capi/examples/scriptc-app/css-demo.css
       - name: Verify Web location/history behaviour
         run: node tools/history-test/cli.mjs
+  dom-runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install scriptc
+        run: npm install -g scriptc
+      - name: Build Blitz C ABI
+        run: cargo build -p blitz-capi --release
+      - name: Run DOM regression suite
+        env:
+          SCRIPTC_BIN: scriptc
+        run: bash scripts/verify-dom.sh
