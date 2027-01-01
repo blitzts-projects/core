@@ -1522,6 +1522,10 @@ export interface DocumentOptions {
   height?: number;
   scale?: number;
   engine?: number;
+  /** Optional initial OS window title override (defaults to HTML `<title>` / `document.title`). */
+  title?: string;
+  /** Optional initial OS window icon override: PNG/ICO data URI or base64 (defaults to `<link rel="icon">`). */
+  icon?: string;
 }
 
 const DEFAULT_HTML = "<!doctype html><html><head><title>Blitz</title></head><body></body></html>";
@@ -1881,6 +1885,8 @@ export function init(options: DocumentOptions = {}): BlitzDocument {
     frameCallbacks.clear();
     frameCallbackEngines.clear();
   }
+  windowTitleOverride = options.title !== undefined ? options.title : "";
+  windowIconOverride = options.icon !== undefined ? options.icon : "";
   const opts: DocumentOptions = {
     html: options.html,
     css: options.css,
@@ -1903,19 +1909,116 @@ export function init(options: DocumentOptions = {}): BlitzDocument {
 }
 
 let nativeWindowHandle = 0;
+let windowTitleOverride = "";
+let windowIconOverride = "";
+
+const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+function decodeBase64(text: string): Uint8Array | null {
+  let clean = "";
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charAt(i);
+    if (ch === "=" || ch === "\n" || ch === "\r" || ch === " " || ch === "\t") continue;
+    clean += ch;
+  }
+  if (clean.length < 4 || clean.length % 4 !== 0) return null;
+  const out = new Uint8Array((clean.length / 4) * 3);
+  let pos = 0;
+  for (let i = 0; i < clean.length; i += 4) {
+    const a = BASE64_ALPHABET.indexOf(clean.charAt(i));
+    const b = BASE64_ALPHABET.indexOf(clean.charAt(i + 1));
+    const c = BASE64_ALPHABET.indexOf(clean.charAt(i + 2));
+    const d = BASE64_ALPHABET.indexOf(clean.charAt(i + 3));
+    if (a < 0 || b < 0 || c < 0 || d < 0) return null;
+    out[pos++] = (a << 2) | (b >> 4);
+    out[pos++] = ((b & 15) << 4) | (c >> 2);
+    out[pos++] = ((c & 3) << 6) | d;
+  }
+  const last = text.charAt(text.length - 1);
+  const prev = text.charAt(text.length - 2);
+  const pad = last === "=" ? (prev === "=" ? 2 : 1) : 0;
+  return pad === 0 ? out : out.subarray(0, out.length - pad);
+}
+
+function iconBytesFromHref(href: string): Uint8Array | null {
+  const trimmed = href.trim();
+  if (findIgnoreCase(trimmed, "data:") === 0) {
+    const comma = findIgnoreCase(trimmed, ",");
+    if (comma < 0) return null;
+    const meta = trimmed.substring(0, comma).toLowerCase();
+    if (findIgnoreCase(meta, ";base64") < 0) return null;
+    return decodeBase64(trimmed.substring(comma + 1));
+  }
+  return decodeBase64(trimmed);
+}
+
+/** Web-standard favicon lookup: `link rel="icon"`, `shortcut icon`, `apple-touch-icon`. */
+function windowIconHref(doc: BlitzDocument): string {
+  const head = doc.head;
+  if (head === null) return "";
+  const children = head.childNodes;
+  let best = "";
+  let bestRank = 0;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (!(child instanceof BlitzElement) || child.tagName !== "LINK") continue;
+    const rel = splitWhitespace((child.getAttribute("rel") ?? "").toLowerCase());
+    let rank = 0;
+    if (containsToken(rel, "icon")) rank = 3;
+    else if (containsToken(rel, "shortcut") && containsToken(rel, "icon")) rank = 2;
+    else if (containsToken(rel, "apple-touch-icon")) rank = 1;
+    if (rank > bestRank) {
+      const href = child.getAttribute("href") ?? "";
+      if (href.length > 0) {
+        best = href;
+        bestRank = rank;
+      }
+    }
+  }
+  return best;
+}
+
+function containsToken(tokens: string[], token: string): boolean {
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i] === token) return true;
+  }
+  return false;
+}
 
 /**
  * Open a native OS window for the active document and keep its frame in sync
- * with DOM/React updates through scriptc's timer loop. Returns the window
- * handle, or 0 if the host cannot create a window.
+ * with DOM/React updates through scriptc's timer loop. The initial chrome
+ * follows Web standards: `<title>` / `document.title` for the title bar and
+ * `<link rel="icon">` for the window icon. Returns the window handle, or 0 if
+ * the host cannot create a window.
  */
-export function showWindow(title?: string): number {
+export function showWindow(title?: string, icon?: string): number {
   if (nativeWindowHandle !== 0) return nativeWindowHandle;
-  const name = title !== undefined ? title : (document.title || "Blitz");
+  const overrideTitle = title !== undefined ? title : windowTitleOverride;
+  const overrideIcon = icon !== undefined ? icon : windowIconOverride;
+  const name = overrideTitle !== "" ? overrideTitle : (document.title || "Blitz");
   nativeWindowHandle = blitzWindowOpen(name, window.innerWidth, window.innerHeight);
   if (nativeWindowHandle === 0) return 0;
+  const applyIcon = (href: string): void => {
+    if (href === "") return;
+    const bytes = iconBytesFromHref(href);
+    if (bytes !== null) blitzWindowSetIcon(nativeWindowHandle, bytes);
+  };
+  let lastIconHref = overrideIcon !== "" ? overrideIcon : windowIconHref(document);
+  applyIcon(lastIconHref);
+  let lastTitle = name;
   const tick = () => {
     if (nativeWindowHandle === 0) return;
+    const currentTitle = overrideTitle !== "" ? overrideTitle : (document.title || "Blitz");
+    if (currentTitle !== lastTitle) {
+      lastTitle = currentTitle;
+      blitzWindowSetTitle(nativeWindowHandle, currentTitle);
+    }
+    const currentIcon = overrideIcon !== "" ? overrideIcon : windowIconHref(document);
+    if (currentIcon !== lastIconHref) {
+      lastIconHref = currentIcon;
+      applyIcon(currentIcon);
+    }
     document.resolve(blitzNow());
     if (blitzWindowPresent(nativeWindowHandle, document.handle) === 0) {
       if (blitzWindowPoll(nativeWindowHandle) === 0) {

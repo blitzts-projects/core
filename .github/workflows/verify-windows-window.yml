@@ -35,7 +35,7 @@ jobs:
       - name: Create starter project from npm
         shell: pwsh
         run: |
-          npm exec --prefer-online --registry=https://registry.npmjs.org --yes -- @blitzts/create-app@0.1.10 my-app --bundler vite --template react --install
+          npm exec --prefer-online --registry=https://registry.npmjs.org --yes -- @blitzts/create-app@0.1.11 my-app --bundler vite --template react --install
           node -e "for (const p of ['dom','blitz-capi-win32-x64','vite-native-codemod','react','react-dom']) console.log('@blitzts/' + p, require('./my-app/node_modules/@blitzts/' + p + '/package.json').version)"
 
       - name: Native build and link with showWindow
@@ -48,12 +48,13 @@ jobs:
           $entry = ".native/src/browser.tsx"
           $src = Get-Content -Raw $entry
           $src = 'import { showWindow } from "@blitzts/dom";' + "`n" + $src
-          $src += "`nshowWindow(`"Blitz Native Window - React`");`n"
+          $src += "`nshowWindow();`n"
           Set-Content -NoNewline -Path $entry -Value $src
           Copy-Item "node_modules/@blitzts/blitz-capi-win32-x64/blitz_capi.dll" "dist/blitz_capi.dll" -Force
           scriptc build $entry --ffi .native/ffi.json -o dist/app.exe
           if ($LASTEXITCODE -ne 0) { throw "scriptc build failed" }
           Get-Item dist/app.exe | Select-Object Name, Length
+          if (-not (Select-String -Path .native/index.html.ts -Pattern 'data:image/png;base64,' -Quiet)) { throw "favicon was not inlined into APP_HTML" }
 
       - name: Launch app.exe and capture window externally
         shell: pwsh
@@ -122,6 +123,7 @@ jobs:
           [void][WinCap]::GetWindowRect($hwnd, [ref]$rect)
           $w = $rect.Right - $rect.Left; $h = $rect.Bottom - $rect.Top
           Write-Host "WINDOW hwnd=$hwnd title=$([WinCap]::Title($hwnd)) rect=$($rect.Left),$($rect.Top),$w,$h"
+          if ($([WinCap]::Title($hwnd)) -ne "BlitzTS + Vite") { throw "Window title did not come from HTML <title>" }
           $bmp = New-Object System.Drawing.Bitmap($w, $h)
           $g = [System.Drawing.Graphics]::FromImage($bmp)
           $g.CopyFromScreen($rect.Left, $rect.Top, 0, 0, (New-Object System.Drawing.Size($w, $h)))

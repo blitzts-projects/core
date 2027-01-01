@@ -19,6 +19,7 @@ pub type Handle = u32;
 /// Error codes returned by C ABI functions that report failures.
 pub const ERR_NOT_FOUND: i32 = -1;
 pub const ERR_BUFFER_TOO_SMALL: i32 = -2;
+pub const ERR_INVALID_ARG: i32 = -3;
 pub const ERR_RENDER_FAILED: i32 = -4;
 
 pub type EventFn =

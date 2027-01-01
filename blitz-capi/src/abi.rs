@@ -262,6 +262,8 @@ bindings! {
     "Cancel a pending animation-frame request by ID."; blitzWindowCancelAnimationFrame / blitz_window_cancel_animation_frame (V(T::U32), V(T::U32)) -> Void;
     "Dispatch due animation-frame callbacks; returns the count delivered."; blitzWindowRunAnimationFrame / blitz_window_run_animation_frame (V(T::U32), V(T::F64)) -> U32;
     "Open an OS window titled `title` with `width` x `height` client area."; blitzWindowOpen / blitz_window_open (V(T::String), V(T::U32), V(T::U32)) -> U32;
+    "Update the OS window title (mirrors `document.title`)."; blitzWindowSetTitle / blitz_window_set_title (V(T::U32), V(T::String)) -> I32;
+    "Update the OS window icon from PNG or ICO bytes (mirrors the HTML link rel=icon)."; blitzWindowSetIcon / blitz_window_set_icon (V(T::U32), V(T::MutBytes)) -> I32;
     "Render `doc` and present the RGBA8 frame into the OS window."; blitzWindowPresent / blitz_window_present (V(T::U32), V(T::U32)) -> I32;
     "Drain OS window events into the attached document; returns 1 if open, 0 if closed."; blitzWindowPoll / blitz_window_poll (V(T::U32)) -> I32;
     "Close the OS window and release its GUI thread."; blitzWindowClose / blitz_window_close (V(T::U32)) -> Void;

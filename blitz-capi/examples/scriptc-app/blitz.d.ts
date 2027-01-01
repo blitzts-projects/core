@@ -115,6 +115,10 @@ declare function blitzWindowCancelAnimationFrame(a: number, b: number): void;
 declare function blitzWindowRunAnimationFrame(a: number, b: number): number;
 /** Open an OS window titled `title` with `width` x `height` client area. */
 declare function blitzWindowOpen(a: string, b: number, c: number): number;
+/** Update the OS window title (mirrors `document.title`). */
+declare function blitzWindowSetTitle(a: number, b: string): number;
+/** Update the OS window icon from PNG or ICO bytes (mirrors the HTML link rel=icon). */
+declare function blitzWindowSetIcon(a: number, b: Uint8Array): number;
 /** Render `doc` and present the RGBA8 frame into the OS window. */
 declare function blitzWindowPresent(a: number, b: number): number;
 /** Drain OS window events into the attached document; returns 1 if open, 0 if closed. */

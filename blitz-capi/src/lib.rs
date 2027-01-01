@@ -146,6 +146,20 @@ c_fn! {
 }
 
 c_fn! {
+    /// Update the OS window title (mirrors `document.title`).
+    blitz_window_set_title(window: Handle, title_ptr: *const u8, title_len: usize) -> i32 {
+        window::window_set_title(window, title_ptr, title_len)
+    }
+}
+
+c_fn! {
+    /// Update the OS window icon from PNG or ICO bytes (mirrors the HTML link rel=icon).
+    blitz_window_set_icon(window: Handle, png_ptr: *const u8, png_len: usize) -> i32 {
+        window::window_set_icon(window, png_ptr, png_len)
+    }
+}
+
+c_fn! {
     /// Render `doc` and present the RGBA8 frame into the OS window.
     blitz_window_present(window: Handle, doc: Handle) -> i32 {
         window::window_present(window, doc)
