@@ -28,12 +28,13 @@ declare global {
   type FocusEventInit = eventsMod.FocusEventInit;
   type ClipboardEventInit = eventsMod.ClipboardEventInit;
   type StorageEventInit = eventsMod.StorageEventInit;
-  type MessageEventInit = eventsMod.MessageEventInit;
+  // `MessageEventInit` and `Storage` are already declared by Node's
+  // `web-globals` types when a project installs `@types/node >= 22.20`;
+  // redeclaring them here causes SC0001 duplicate identifier errors.
   type CompositionEventInit = eventsMod.CompositionEventInit;
   type ErrorEventInit = eventsMod.ErrorEventInit;
   type DragEventInit = eventsMod.DragEventInit;
   type UIEvent = dom.UIEvent;
-  type Storage = dom.Storage;
   type CSSStyleDeclaration = dom.CSSStyleDeclaration;
   type CanvasRenderingContext2D = canvasMod.CanvasRenderingContext2D;
   type Path2D = canvasMod.Path2D;
