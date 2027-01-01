@@ -59,9 +59,13 @@ import {
   StorageEvent as DomStorageEvent, UIEvent as DomUIEvent, WheelEvent as DomWheelEvent,
 } from "./events.ts";
 import { Storage, localStorage, sessionStorage } from "./storage.ts";
+import {
+  IntersectionObserver, MutationObserver, ResizeObserver, matchMedia,
+} from "./observers.ts";
 
 export {
-  CSS, FileReader, URLSearchParams, navigator,
+  CSS, FileReader, IntersectionObserver, MutationObserver, ResizeObserver, URLSearchParams,
+  matchMedia, navigator,
   DomClipboardEvent as ClipboardEvent, DomCompositionEvent as CompositionEvent,
   DomCustomEvent as CustomEvent, DomDragEvent as DragEvent, DomErrorEvent as ErrorEvent,
   DomEvent as Event, DomFocusEvent as FocusEvent, DomInputEvent as InputEvent,
@@ -1197,7 +1201,6 @@ export class ComputedStyle {
   get display(): string { return this.getPropertyValue("display"); }
 }
 
-/// Window features parsed from `window.open`'s third argument.
 /** NodeFilter bit masks and filter results. */
 export const SHOW_ALL = 0xffffffff;
 export const SHOW_ELEMENT = 0x1;
@@ -1206,6 +1209,24 @@ export const SHOW_COMMENT = 0x80;
 export const FILTER_ACCEPT = 1;
 export const FILTER_REJECT = 2;
 export const FILTER_SKIP = 3;
+
+/** Standard `NodeFilter` constants namespace. */
+export class NodeFilter {
+  static readonly SHOW_ALL = SHOW_ALL;
+  static readonly SHOW_ELEMENT = SHOW_ELEMENT;
+  static readonly SHOW_TEXT = SHOW_TEXT;
+  static readonly SHOW_COMMENT = SHOW_COMMENT;
+  static readonly FILTER_ACCEPT = FILTER_ACCEPT;
+  static readonly FILTER_REJECT = FILTER_REJECT;
+  static readonly FILTER_SKIP = FILTER_SKIP;
+}
+
+/** Standard `window.getComputedStyle` entry point. */
+export function getComputedStyle(element: BlitzElement): ComputedStyle {
+  return new ComputedStyle(element.handle);
+}
+
+/// Window features parsed from `window.open`'s third argument.
 
 export type NodeFilterFn = (node: BlitzNode) => number;
 
