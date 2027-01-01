@@ -27,7 +27,6 @@ pub enum CallbackId {
     Resource,
     Layout,
     NetworkRequest,
-    FetchResponse,
 }
 
 impl CallbackId {
@@ -41,7 +40,6 @@ impl CallbackId {
             Self::Resource => "resource",
             Self::Layout => "layout",
             Self::NetworkRequest => "network_request",
-            Self::FetchResponse => "fetch_response",
         }
     }
 
@@ -55,7 +53,6 @@ impl CallbackId {
             Self::Resource => "blitz_resource_callback",
             Self::Layout => "blitz_layout_callback",
             Self::NetworkRequest => "blitz_network_request_callback",
-            Self::FetchResponse => "blitz_fetch_response_callback",
         }
     }
 
@@ -96,13 +93,6 @@ impl CallbackId {
                 AbiType::U32,
                 AbiType::String,
                 AbiType::String,
-                AbiType::String,
-                AbiType::Bytes,
-            ],
-            Self::FetchResponse => &[
-                AbiType::U32,
-                AbiType::U32,
-                AbiType::U32,
                 AbiType::String,
                 AbiType::Bytes,
             ],
@@ -442,12 +432,6 @@ bindings! {
     "Dispatch a named cancelable/bubbling event on a node through the DOM event queue."; blitzDocumentDispatchEvent / blitz_document_dispatch_event (V(T::U32), V(T::U32), V(T::String), V(T::U32)) -> Void;
 
     "Register the retained async network-request callback for `engine` (enabled 0 clears it)."; blitzSetNetworkCallback / blitz_set_network_callback (V(T::U32), Cb(CallbackId::NetworkRequest), Ctx(CallbackId::NetworkRequest), V(T::U32)) -> Void;
-    "Register the retained fetch-response delivery callback for `engine`."; blitzSetFetchResponseCallback / blitz_set_fetch_response_callback (V(T::U32), Cb(CallbackId::FetchResponse), Ctx(CallbackId::FetchResponse)) -> Void;
-    "Start an async HTTP fetch; returns a request ID whose response is pumped via the fetch callback."; blitzDocumentFetchStart / blitz_document_fetch_start (V(T::U32), V(T::String), V(T::String), V(T::String), V(T::MutBytes)) -> U32;
-    "Abort an in-flight fetch request."; blitzDocumentFetchAbort / blitz_document_fetch_abort (V(T::U32), V(T::U32)) -> Void;
-    "Deliver an HTTP fetch response from any thread (status 0 means network error, body carries the message)."; blitzDocumentFetchComplete / blitz_document_fetch_complete (V(T::U32), V(T::U32), V(T::U32), V(T::String), V(T::MutBytes)) -> Void;
-    "Deliver a fetch network error from any thread."; blitzDocumentFetchFail / blitz_document_fetch_fail (V(T::U32), V(T::U32), V(T::String)) -> Void;
-    "Drain completed fetch responses for `doc`, returning the number delivered."; blitzDocumentDrainFetches / blitz_document_drain_fetches (V(T::U32)) -> U32;
 }
 
 #[derive(Serialize)]
@@ -535,7 +519,6 @@ pub fn typescript_declarations() -> String {
         CallbackId::Resource,
         CallbackId::Layout,
         CallbackId::NetworkRequest,
-        CallbackId::FetchResponse,
     ] {
         let params: Vec<String> = id
             .params()
@@ -599,7 +582,6 @@ pub fn c_header() -> String {
         CallbackId::Resource,
         CallbackId::Layout,
         CallbackId::NetworkRequest,
-        CallbackId::FetchResponse,
     ] {
         let mut params: Vec<String> = id
             .params()

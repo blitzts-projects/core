@@ -17,8 +17,6 @@ type blitz_layout_callback = (arg0: number, arg1: number) => void;
 
 type blitz_network_request_callback = (arg0: number, arg1: number, arg2: string, arg3: string, arg4: string, arg5: Uint8Array) => void;
 
-type blitz_fetch_response_callback = (arg0: number, arg1: number, arg2: number, arg3: string, arg4: Uint8Array) => void;
-
 /** Return the C ABI version (2). */
 declare function blitzAbiVersion(): number;
 /** Create an engine bound to the calling thread; returns an engine handle. */
@@ -421,15 +419,3 @@ declare function blitzDocumentFormEntries(a: number, b: number, c: number, d: Ui
 declare function blitzDocumentDispatchEvent(a: number, b: number, c: string, d: number): void;
 /** Register the retained async network-request callback for `engine` (enabled 0 clears it). */
 declare function blitzSetNetworkCallback(a: number, callback: blitz_network_request_callback, b: number): void;
-/** Register the retained fetch-response delivery callback for `engine`. */
-declare function blitzSetFetchResponseCallback(a: number, callback: blitz_fetch_response_callback): void;
-/** Start an async HTTP fetch; returns a request ID whose response is pumped via the fetch callback. */
-declare function blitzDocumentFetchStart(a: number, b: string, c: string, d: string, e: Uint8Array): number;
-/** Abort an in-flight fetch request. */
-declare function blitzDocumentFetchAbort(a: number, b: number): void;
-/** Deliver an HTTP fetch response from any thread (status 0 means network error, body carries the message). */
-declare function blitzDocumentFetchComplete(a: number, b: number, c: number, d: string, e: Uint8Array): void;
-/** Deliver a fetch network error from any thread. */
-declare function blitzDocumentFetchFail(a: number, b: number, c: string): void;
-/** Drain completed fetch responses for `doc`, returning the number delivered. */
-declare function blitzDocumentDrainFetches(a: number): number;

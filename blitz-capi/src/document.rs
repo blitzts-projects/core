@@ -193,7 +193,6 @@ c_fn! {
         });
         drive_events(engine, doc, |d| d.flush_pending_events());
         flush_events();
-        crate::fetch::deliver_fetch_completions(engine, doc);
 
         // Push one layout notification only when Blitz reports a real resize,
         // viewport change or scroll, or when an observer explicitly requested

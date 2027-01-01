@@ -14,7 +14,7 @@ use std::time::Instant;
 use blitz_dom::{BaseDocument, NodeId};
 
 use crate::events::QueuedEvent;
-use crate::fetch::{FetchResponseFn, NetworkRequestFn};
+use crate::fetch::NetworkRequestFn;
 
 pub type Handle = u32;
 
@@ -160,7 +160,6 @@ pub struct Engine {
     pub resource_callback: Option<Callback<ResourceFn>>,
     pub layout_callback: Option<Callback<LayoutFn>>,
     pub network_callback: Option<Callback<NetworkRequestFn>>,
-    pub fetch_response_callback: Option<Callback<FetchResponseFn>>,
     pub pending_layout_reason: u32,
     pub pending_redraw: bool,
     pub pending_events: Vec<QueuedEvent>,
@@ -183,7 +182,6 @@ impl Engine {
             resource_callback: None,
             layout_callback: None,
             network_callback: None,
-            fetch_response_callback: None,
             pending_layout_reason: 0,
             pending_redraw: false,
             pending_events: Vec::new(),

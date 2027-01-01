@@ -7,7 +7,7 @@
 ```
 scriptc 编译的原生可执行文件 (main.ts)
   ├── dom.ts / canvas2d.ts        浏览器风格 API（句柄式，无 JS DOM 树）
-  └── ffi.json (162 个 C ABI 函数)
+  └── ffi.json (201 个 C ABI 函数)
         └── libblitz_capi.a  ← 本仓库 blitz-capi
               ├── Blitz 上游 (git rev c3884a0)
               └── [patch] blitz-dom / blitz-paint  ← patches/blitz-canvas-bitmap.patch
@@ -147,7 +147,7 @@ node tools/publish/cli.mjs --pack                             # 预览 tarball
 node tools/publish/cli.mjs --scope @blitzts --access public --publish --yes
 ```
 
-产物包含 `index.ts`、`dom.ts`、`canvas2d.ts`、`history.ts`、`blitz-abi.ts`、`ffi.json`、`LICENSE`、`README.md`（0 `.js`、0 `any`、0 `__DEV__`）。`ffi.json` 保留全部 162 个 C ABI 绑定与系统库，`libraries` 默认为空数组；平台原生库由可选依赖提供：
+产物包含 `index.ts`、`dom.ts`、`canvas2d.ts`、`history.ts`、`blitz-abi.ts`、`ffi.json`、`LICENSE`、`README.md`（0 `.js`、0 `any`、0 `__DEV__`）。`ffi.json` 保留全部 201 个 C ABI 绑定与系统库，`libraries` 默认为空数组；平台原生库由可选依赖提供：
 
 ```bash
 node tools/publish/platform-cli.mjs                                    # 生成 + ELF 校验
