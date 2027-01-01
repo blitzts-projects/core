@@ -18,6 +18,8 @@ declare global {
     start?: string | number;
   }
   var reportError: ((error: unknown) => void) | undefined;
+  var customElements: dom.CustomElementRegistry;
+  var HTMLElement: typeof dom.BlitzElement;
   var window: dom.BlitzWindow;
   var document: dom.BlitzDocument;
   var location: historyMod.BlitzLocation;
@@ -60,6 +62,8 @@ declare global {
 // module; these direct assignments establish the initial bindings, and
 // `init()` refreshes them via `installGlobals()` on every document reset.
 globalThis.reportError = undefined;
+globalThis.customElements = dom.customElements;
+globalThis.HTMLElement = dom.BlitzElement;
 globalThis.window = dom.window;
 globalThis.document = dom.document;
 globalThis.location = dom.window.location;

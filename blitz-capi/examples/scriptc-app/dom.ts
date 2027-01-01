@@ -64,6 +64,7 @@ import {
 } from "./observers.ts";
 
 export {
+  BlitzElement as HTMLElement,
   CSS, FileReader, IntersectionObserver, MutationObserver, ResizeObserver, URLSearchParams,
   matchMedia, navigator,
   DomClipboardEvent as ClipboardEvent, DomCompositionEvent as CompositionEvent,
@@ -283,7 +284,12 @@ function wrap(handle: number, doc: number): BlitzNode | null {
     if (existing !== undefined) return existing;
   }
   let node: BlitzNode;
-  if (blitzNodeIsElement(handle)) node = new BlitzElement(handle, doc);
+  if (blitzNodeIsElement(handle)) {
+    const tag = customElementDefs.size === 0
+      ? ""
+      : readString((out) => blitzNodeTag(handle, out)).toLowerCase();
+    node = adoptCustomElement(tag, handle, doc);
+  }
   else if (blitzNodeIsText(handle)) node = new BlitzText(handle, doc);
   else node = new BlitzNode(handle, doc);
   putNode(node);
@@ -294,6 +300,135 @@ function wrap(handle: number, doc: number): BlitzNode | null {
 export function wrapNode(handle: number, doc: number): BlitzNode | null {
   return wrap(handle, doc);
 }
+
+// --- Custom Elements v1 (Light DOM) ---
+// `ffi.json` cannot register custom element constructors in Rust, but the TS
+// wrapper layer owns element identity and every DOM mutation, so autonomous
+// custom elements can be implemented with zero C ABI changes.
+
+export type CustomElementConstructor = { new (): BlitzElement };
+
+interface CustomElementDef {
+  ctor: CustomElementConstructor;
+  observed: string[];
+  upgraded: Set<string>;
+}
+
+const customElementDefs = new Map<string, CustomElementDef>();
+const customElementResolvers = new Map<string, Array<(ctor: CustomElementConstructor) => void>>();
+
+function customDefOf(el: BlitzElement): CustomElementDef | null {
+  if (customElementDefs.size === 0) return null;
+  return customElementDefs.get(el.tagName.toLowerCase()) ?? null;
+}
+
+function adoptCustomElement(tag: string, handle: number, doc: number): BlitzElement {
+  const def = customElementDefs.get(tag);
+  const el = def !== undefined ? new def.ctor() : new BlitzElement();
+  el._adoptElement(handle, doc);
+  return el;
+}
+
+function nodeKey(node: BlitzNode): string {
+  return node.doc.toString() + ":" + node.handle.toString();
+}
+
+/**
+ * Upgrade custom elements in `root`'s subtree and emit lifecycle callbacks.
+ * `forceNotify` is used for explicit connect/disconnect transitions, so an
+ * already-upgraded element still receives the callback on re-insertion.
+ */
+function upgradeSubtree(root: BlitzNode | null, connected: boolean, forceNotify: boolean): void {
+  if (root === null) return;
+  const stack: BlitzNode[] = [root];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    const children = cur.childNodes;
+    for (let i = 0; i < children.length; i++) stack.push(children[i]);
+    if (!(cur instanceof BlitzElement)) continue;
+    const tag = cur.tagName.toLowerCase();
+    const def = customElementDefs.get(tag);
+    if (def === undefined) continue;
+    const key = nodeKey(cur);
+    const firstUpgrade = !def.upgraded.has(key);
+    if (firstUpgrade) {
+      def.upgraded.add(key);
+      putNode(adoptCustomElement(tag, cur.handle, cur.doc));
+    }
+    const el = wrap(cur.handle, cur.doc)! as BlitzElement;
+    if (firstUpgrade) {
+      // HTML upgrade order: observed attributes first, then connection.
+      for (let i = 0; i < def.observed.length; i++) {
+        const attr = def.observed[i];
+        el.attributeChangedCallback(attr, null, el.getAttribute(attr));
+      }
+    }
+    if (connected && (firstUpgrade || forceNotify)) el.connectedCallback();
+    else if (!connected && forceNotify) el.disconnectedCallback();
+  }
+}
+
+function notifyConnection(node: BlitzNode, connected: boolean): void {
+  upgradeSubtree(node, connected, true);
+}
+
+function isObservedAttribute(def: CustomElementDef, name: string): boolean {
+  const lower = name.toLowerCase();
+  for (let i = 0; i < def.observed.length; i++) {
+    if (def.observed[i].toLowerCase() === lower) return true;
+  }
+  return false;
+}
+
+function upgradeDocument(doc: BlitzDocument): void {
+  upgradeSubtree(wrap(blitzDocumentRoot(doc.handle), doc.handle), true, false);
+}
+
+export class CustomElementRegistry {
+  define(name: string, ctor: CustomElementConstructor, _options?: unknown): void {
+    const tag = name.toLowerCase();
+    if (tag.indexOf("-") < 0) throw new Error("InvalidCustomElementName: " + name);
+    if (customElementDefs.has(tag)) throw new Error("NotSupportedError: already defined " + name);
+    // scriptc cannot read static properties off a construct-signature type,
+    // so snapshot `observedAttributes` via a Record view at registration time.
+    const meta = ctor as unknown as Record<string, unknown>;
+    const rawObserved = meta["observedAttributes"];
+    const observed: string[] = rawObserved !== undefined ? (rawObserved as string[]) : [];
+    customElementDefs.set(tag, {
+      ctor: ctor,
+      observed: observed,
+      upgraded: new Set<string>(),
+    });
+    const resolvers = customElementResolvers.get(tag);
+    if (resolvers !== undefined) {
+      for (let i = 0; i < resolvers.length; i++) resolvers[i](ctor);
+      customElementResolvers.delete(tag);
+    }
+    if (typeof document !== "undefined" && document !== undefined) upgradeDocument(document);
+  }
+  get(name: string): CustomElementConstructor | undefined {
+    const def = customElementDefs.get(name.toLowerCase());
+    return def === undefined ? undefined : def.ctor;
+  }
+  whenDefined(name: string): Promise<CustomElementConstructor> {
+    const tag = name.toLowerCase();
+    const def = customElementDefs.get(tag);
+    if (def !== undefined) return Promise.resolve(def.ctor);
+    return new Promise<CustomElementConstructor>((resolve) => {
+      let list = customElementResolvers.get(tag);
+      if (list === undefined) {
+        list = [];
+        customElementResolvers.set(tag, list);
+      }
+      list.push(resolve);
+    });
+  }
+  upgrade(root: BlitzNode): void {
+    upgradeSubtree(root, root.isConnected, true);
+  }
+}
+
+export const customElements = new CustomElementRegistry();
 
 /** True when `nodeHandle` is `ancestorHandle` or lives below it. */
 export function hasAncestor(nodeHandle: number, ancestorHandle: number): boolean {
@@ -356,6 +491,12 @@ export class CSSStyleDeclaration {
   private values: Map<string, string> = new Map<string, string>();
 
   constructor(handle: number, doc: number) {
+    this.handle = handle;
+    this.doc = doc;
+    this.reload();
+  }
+  /** Rebind after an unbound custom element instance is adopted by the engine. */
+  _adopt(handle: number, doc: number): void {
     this.handle = handle;
     this.doc = doc;
     this.reload();
@@ -589,9 +730,14 @@ export class DOMTokenList {
 }
 
 export class BlitzNode {
-  readonly handle: number;
-  readonly doc: number;
-  constructor(handle: number, doc: number) {
+  handle: number;
+  doc: number;
+  constructor(handle: number = 0, doc: number = 0) {
+    this.handle = handle;
+    this.doc = doc;
+  }
+  /** Two-stage construction hook for custom elements (`super()` runs unbound). */
+  _adopt(handle: number, doc: number): void {
     this.handle = handle;
     this.doc = doc;
   }
@@ -618,12 +764,18 @@ export class BlitzNode {
     return readString((out) => blitzNodeText(this.handle, out));
   }
   set textContent(value: string) {
+    const wasConnected = this.isConnected;
+    const before = this.nodeType === ELEMENT_NODE ? this.childNodes : [];
     blitzNodeSetText(this.handle, value);
     emitMutation(
       this.nodeType === ELEMENT_NODE ? MUTATION_CHILD_LIST : MUTATION_CHARACTER_DATA,
       this.handle,
       this.doc,
     );
+    if (wasConnected) {
+      for (let i = 0; i < before.length; i++) notifyConnection(before[i], false);
+    }
+    for (let i = 0; i < before.length; i++) forgetSubtree(before[i].handle, this.doc);
   }
 
   appendChild(child: BlitzNode): BlitzNode {
@@ -634,6 +786,7 @@ export class BlitzNode {
     }
     blitzNodeAppendChild(this.handle, child.handle);
     emitMutation(MUTATION_CHILD_LIST, this.handle, this.doc);
+    if (this.isConnected) notifyConnection(child, true);
     return child;
   }
 
@@ -645,13 +798,16 @@ export class BlitzNode {
     }
     blitzNodeInsertBefore(this.handle, child.handle, ref === null ? 0 : ref.handle);
     emitMutation(MUTATION_CHILD_LIST, this.handle, this.doc);
+    if (this.isConnected) notifyConnection(child, true);
     return child;
   }
 
   removeChild(child: BlitzNode): BlitzNode {
+    const wasConnected = child.isConnected;
     forgetSubtree(child.handle, this.doc);
     blitzNodeRemoveChild(this.handle, child.handle);
     emitMutation(MUTATION_CHILD_LIST, this.handle, this.doc);
+    if (wasConnected) notifyConnection(child, false);
     return child;
   }
 
@@ -804,16 +960,29 @@ export class BlitzDocumentFragment extends BlitzNode {
 }
 
 export class BlitzElement extends BlitzNode {
-  readonly style: CSSStyleDeclaration;
-  readonly classList: DOMTokenList;
+  style: CSSStyleDeclaration;
+  classList: DOMTokenList;
   private datasetMap: DOMStringMap | null = null;
   private ctx2d: CanvasRenderingContext2D | null = null;
   private canvasHandle: number = 0;
-  constructor(handle: number, doc: number) {
+  constructor(handle: number = 0, doc: number = 0) {
     super(handle, doc);
     this.style = new CSSStyleDeclaration(handle, doc);
     this.classList = new DOMTokenList(this);
   }
+  /** Bind a freshly constructed custom element instance to its C ABI node. */
+  _adoptElement(handle: number, doc: number): void {
+    this._adopt(handle, doc);
+    this.style._adopt(handle, doc);
+    this.datasetMap = null;
+    this.ctx2d = null;
+    this.canvasHandle = 0;
+  }
+  /** Custom Elements v1 lifecycle hooks (overridden by user subclasses). */
+  connectedCallback(): void {}
+  disconnectedCallback(): void {}
+  adoptedCallback(): void {}
+  attributeChangedCallback(_name: string, _oldValue: string | null, _newValue: string | null): void {}
 
   get dataset(): DOMStringMap {
     if (this.datasetMap === null) this.datasetMap = new DOMStringMap(
@@ -871,12 +1040,20 @@ export class BlitzElement extends BlitzNode {
     return len < 0 ? null : decoder.decode(out.subarray(0, len));
   }
   setAttribute(name: string, value: string): void {
+    const def = customDefOf(this);
+    const observed = def !== null && isObservedAttribute(def, name);
+    const oldValue = observed ? this.getAttribute(name) : null;
     blitzNodeSetAttribute(this.handle, name, value);
     emitMutation(MUTATION_ATTRIBUTES, this.handle, this.doc, name);
+    if (observed) this.attributeChangedCallback(name.toLowerCase(), oldValue, value);
   }
   removeAttribute(name: string): void {
+    const def = customDefOf(this);
+    const observed = def !== null && isObservedAttribute(def, name);
+    const oldValue = observed ? this.getAttribute(name) : null;
     blitzNodeRemoveAttribute(this.handle, name);
     emitMutation(MUTATION_ATTRIBUTES, this.handle, this.doc, name);
+    if (observed) this.attributeChangedCallback(name.toLowerCase(), oldValue, null);
   }
   hasAttribute(name: string): boolean {
     return this.getAttribute(name) !== null;
@@ -920,8 +1097,18 @@ export class BlitzElement extends BlitzNode {
     return readString((out) => blitzNodeInnerHtml(this.handle, out));
   }
   set innerHTML(html: string) {
+    const wasConnected = this.isConnected;
+    const before = this.childNodes;
     blitzNodeSetInnerHtml(this.handle, html);
     emitMutation(MUTATION_CHILD_LIST, this.handle, this.doc);
+    if (wasConnected) {
+      for (let i = 0; i < before.length; i++) notifyConnection(before[i], false);
+    }
+    for (let i = 0; i < before.length; i++) forgetSubtree(before[i].handle, this.doc);
+    if (wasConnected) {
+      const after = this.childNodes;
+      for (let i = 0; i < after.length; i++) notifyConnection(after[i], true);
+    }
   }
   /** Minimal outerHTML: tag name + innerHTML (C ABI has no attribute enumeration yet). */
   get outerHTML(): string {
@@ -2316,7 +2503,7 @@ export class BlitzDocument {
   createElement(tagName: string): BlitzElement {
     const handle = blitzNodeCreateElement(this.handle, tagName);
     if (handle === 0) throw new Error("createElement failed: " + tagName);
-    const el = new BlitzElement(handle, this.handle);
+    const el = adoptCustomElement(tagName.toLowerCase(), handle, this.handle);
     putNode(el);
     return el;
   }
@@ -2542,6 +2729,7 @@ export function init(options: DocumentOptions = {}): BlitzDocument {
   openWindows.push(window);
   window.focus();
   installGlobals();
+  upgradeDocument(doc);
   return doc;
 }
 
@@ -2556,6 +2744,8 @@ export function installGlobals(): void {
   // Cast through `unknown` so `dom.ts` compiles standalone (without the
   // `declare global` block that lives in `globals.ts`).
   const g = globalThis as unknown as Record<string, unknown>;
+  g.customElements = customElements;
+  g.HTMLElement = BlitzElement;
   g.window = window;
   g.document = document;
   g.location = window.location;
