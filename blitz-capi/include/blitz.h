@@ -18,6 +18,7 @@ typedef void (*blitz_log_callback)( const uint8_t *arg0_ptr, size_t arg0_len, vo
 typedef void (*blitz_redraw_callback)( uint32_t arg0, void *ctx );
 typedef void (*blitz_animation_frame_callback)( uint32_t arg0, double arg1, void *ctx );
 typedef void (*blitz_resource_callback)( const uint8_t *arg0_ptr, size_t arg0_len, uint32_t arg1, void *ctx );
+typedef void (*blitz_layout_callback)( uint32_t arg0, uint32_t arg1, void *ctx );
 
 uint32_t blitz_abi_version(void);
 uint32_t blitz_engine_create(void);
@@ -27,6 +28,8 @@ void blitz_set_log_callback(uint32_t a, blitz_log_callback callback, void *ctx);
 void blitz_set_redraw_callback(uint32_t a, blitz_redraw_callback callback, void *ctx);
 void blitz_set_animation_frame_callback(uint32_t a, blitz_animation_frame_callback callback, void *ctx);
 void blitz_set_resource_callback(uint32_t a, blitz_resource_callback callback, void *ctx);
+void blitz_set_layout_callback(uint32_t a, blitz_layout_callback callback, void *ctx);
+void blitz_document_watch_layout(uint32_t a, uint32_t b);
 void blitz_document_provide_resource(uint32_t a, uint32_t b, uint8_t *c_ptr, size_t c_len);
 void blitz_document_fail_resource(uint32_t a, uint32_t b, const uint8_t *c_ptr, size_t c_len);
 uint32_t blitz_document_fetch_resource(uint32_t a, const uint8_t *b_ptr, size_t b_len);
@@ -96,6 +99,7 @@ void blitz_node_remove_child(uint32_t a, uint32_t b);
 uint32_t blitz_node_clone(uint32_t a);
 bool blitz_node_bounds(uint32_t a, uint8_t *b_ptr, size_t b_len);
 bool blitz_node_layout_metrics(uint32_t a, uint8_t *b_ptr, size_t b_len);
+void blitz_node_observe_resize(uint32_t a, bool b);
 void blitz_node_scroll_to(uint32_t a, double b, double c);
 void blitz_node_scroll_into_view(uint32_t a, uint32_t b, uint32_t c);
 bool blitz_node_is_element(uint32_t a);

@@ -11,6 +11,7 @@
 //! read live from Rust. Removed subtrees are evicted from the interning cache.
 
 import { CanvasRenderingContext2D } from "./canvas2d.ts";
+import { forgetDocument, registerDocumentEngine } from "./layout-hub.ts";
 import {
   MUTATION_ATTRIBUTES,
   MUTATION_CHARACTER_DATA,
@@ -148,6 +149,7 @@ function clearDocumentState(doc: number, engine: number): void {
   listeners.delete(doc);
   windowListeners.delete(doc);
   clearNavigationState(doc);
+  forgetDocument(doc);
   frameCallbacks.delete(engine);
   frameCallbackEngines.delete(engine);
 }
@@ -1661,6 +1663,7 @@ export class BlitzDocument {
   constructor(handle: number, engine: number, url: string = DEFAULT_BASE_URL, ownerWindow?: BlitzWindow) {
     this.handle = handle;
     this.engine = engine;
+    registerDocumentEngine(handle, engine);
     if (ownerWindow === undefined) {
       this.window = new BlitzWindow(handle, engine, url, this);
     } else {

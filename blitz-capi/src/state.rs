@@ -47,6 +47,8 @@ pub type RedrawFn = extern "C" fn(Handle, *mut c_void);
 pub type AnimationFrameFn = extern "C" fn(Handle, f64, *mut c_void);
 /// `(url, url_len, request id, ctx)` — emitted when Blitz needs a resource.
 pub type ResourceFn = extern "C" fn(*const u8, usize, Handle, *mut c_void);
+/// `(doc, reason mask, ctx)` — emitted after `resolve_frame` for documents with watched layout.
+pub type LayoutFn = extern "C" fn(Handle, u32, *mut c_void);
 
 std::thread_local! {
     static CLOCK_ORIGIN: Instant = Instant::now();
@@ -118,6 +120,8 @@ pub struct DocumentState {
     /// `(node handle, event name, capture)` → registered scriptc listener.
     /// One retained callback per phase; scriptc dispatches its own listener list.
     pub listeners: HashMap<(Handle, String, bool), Callback<ListenerFn>>,
+    /// Layout notification reason mask requested by scriptc observers (0 = disabled).
+    pub layout_watch_mask: u32,
 }
 
 impl DocumentState {
@@ -131,6 +135,7 @@ impl DocumentState {
             nodes,
             url,
             listeners: HashMap::new(),
+            layout_watch_mask: 0,
         }
     }
 
@@ -150,6 +155,8 @@ pub struct Engine {
     pub redraw_callback: Option<Callback<RedrawFn>>,
     pub animation_frame_callback: Option<Callback<AnimationFrameFn>>,
     pub resource_callback: Option<Callback<ResourceFn>>,
+    pub layout_callback: Option<Callback<LayoutFn>>,
+    pub pending_layout_reason: u32,
     pub pending_redraw: bool,
     pub pending_events: Vec<QueuedEvent>,
     /// rAF requests queued for the next frame, in registration order.
@@ -169,6 +176,8 @@ impl Engine {
             redraw_callback: None,
             animation_frame_callback: None,
             resource_callback: None,
+            layout_callback: None,
+            pending_layout_reason: 0,
             pending_redraw: false,
             pending_events: Vec::new(),
             raf_pending: Vec::new(),
@@ -237,6 +246,15 @@ pub fn emit_redraw(engine: Handle, doc: Handle) {
     if let Some(cb) = callback {
         (cb.func)(doc, cb.ctx);
     }
+}
+
+/// Record a layout change reason to be delivered on the next `resolve_frame`.
+pub fn mark_layout_reason(engine: Handle, mask: u32) {
+    with_state(|s| {
+        if let Some(e) = s.engines.get_mut(&engine) {
+            e.pending_layout_reason |= mask;
+        }
+    });
 }
 
 #[derive(Default)]

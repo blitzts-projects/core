@@ -1,20 +1,33 @@
-//! Observers and responsive media queries over the Blitz DOM C ABI.
+//! Push-driven observers and responsive media queries over the Blitz DOM C ABI.
 //!
-//! All four are driven by the engine's `requestAnimationFrame` clock, so they
-//! require no extra Rust ABI: the host drives frames through
-//! `blitz_document_resolve` / `blitz_window_run_animation_frame`.
+//! Rust `blitz_document_resolve` emits one notification per watched document
+//! after style/layout and event dispatch. Layout-driven observers register a
+//! check in `layout-hub.ts`; they never poll via `requestAnimationFrame` and
+//! perform zero layout queries while no document is resolving. MutationObserver
+//! is event-driven through `mutations.ts` and batches records in a microtask.
 
 import {
   BlitzElement,
   BlitzEvent,
   BlitzNode,
   DOMRect,
-  cancelAnimationFrame,
+  document,
   hasAncestor,
-  requestAnimationFrame,
   window,
   wrapNode,
 } from "./dom.ts";
+import {
+  LAYOUT_REASON_FRAME,
+  LAYOUT_REASON_RESIZE,
+  LAYOUT_REASON_SCROLL,
+  LAYOUT_REASON_VIEWPORT,
+  addLayoutChecker,
+  observeNodeResize,
+  observerMetrics,
+  removeLayoutChecker,
+  type LayoutChecker,
+  type ObserverMetrics,
+} from "./layout-hub.ts";
 import {
   MUTATION_ATTRIBUTES,
   MUTATION_CHARACTER_DATA,
@@ -25,9 +38,15 @@ import {
 } from "./mutations.ts";
 
 export {
+  LAYOUT_REASON_FRAME,
+  LAYOUT_REASON_RESIZE,
+  LAYOUT_REASON_SCROLL,
+  LAYOUT_REASON_VIEWPORT,
   MUTATION_ATTRIBUTES,
   MUTATION_CHARACTER_DATA,
   MUTATION_CHILD_LIST,
+  observerMetrics,
+  type ObserverMetrics,
 };
 
 export interface ResizeObserverEntry {
@@ -44,25 +63,29 @@ export class ResizeObserver {
   private callback: ResizeObserverCallback;
   private targets: BlitzElement[];
   private sizes: Map<BlitzElement, string>;
-  private rafId: number;
+  private watchedDocs: Set<number>;
   private disposed: boolean;
 
   constructor(callback: ResizeObserverCallback) {
     this.callback = callback;
     this.targets = [];
     this.sizes = new Map<BlitzElement, string>();
-    this.rafId = 0;
+    this.watchedDocs = new Set<number>();
     this.disposed = false;
   }
 
   observe(target: BlitzElement): void {
+    if (this.disposed) return;
     for (let i = 0; i < this.targets.length; i++) {
       if (this.targets[i] === target) return;
     }
     this.targets.push(target);
-    const rect = target.getBoundingClientRect();
-    this.sizes.set(target, this.rectKey(rect));
-    this.schedule();
+    observeNodeResize(target.handle, true);
+    if (!this.watchedDocs.has(target.doc)) {
+      this.watchedDocs.add(target.doc);
+      addLayoutChecker(target.doc, this.check, LAYOUT_REASON_RESIZE);
+      this.check(target.doc, LAYOUT_REASON_RESIZE);
+    }
   }
 
   unobserve(target: BlitzElement): void {
@@ -72,34 +95,43 @@ export class ResizeObserver {
     }
     this.targets = kept;
     this.sizes.delete(target);
+    observeNodeResize(target.handle, false);
+    this.syncWatchedDocs();
   }
 
   disconnect(): void {
     this.disposed = true;
-    if (this.rafId !== 0) cancelAnimationFrame(this.rafId);
-    this.rafId = 0;
+    for (let i = 0; i < this.targets.length; i++) {
+      observeNodeResize(this.targets[i].handle, false);
+    }
     this.targets = [];
     this.sizes.clear();
+    this.watchedDocs.forEach((doc) => removeLayoutChecker(doc, this.check));
+    this.watchedDocs.clear();
+  }
+
+  private syncWatchedDocs(): void {
+    const needed = new Set<number>();
+    for (let i = 0; i < this.targets.length; i++) needed.add(this.targets[i].doc);
+    this.watchedDocs.forEach((doc) => {
+      if (!needed.has(doc)) {
+        removeLayoutChecker(doc, this.check);
+        this.watchedDocs.delete(doc);
+      }
+    });
   }
 
   private rectKey(rect: DOMRect): string {
     return rect.width.toString() + "x" + rect.height.toString();
   }
 
-  private schedule(): void {
-    if (this.disposed || this.rafId !== 0 || this.targets.length === 0) return;
-    const self = this;
-    this.rafId = requestAnimationFrame(() => {
-      self.rafId = 0;
-      self.poll();
-    });
-  }
-
-  private poll(): void {
-    if (this.disposed) return;
+  private check: LayoutChecker = (doc: number, reason: number) => {
+    if (this.disposed || reason === 0) return;
     const entries: ResizeObserverEntry[] = [];
     for (let i = 0; i < this.targets.length; i++) {
       const target = this.targets[i];
+      if (target.doc !== doc) continue;
+      observerMetrics.rectQueries++;
       const rect = target.getBoundingClientRect();
       const key = this.rectKey(rect);
       const previous = this.sizes.get(target);
@@ -109,8 +141,7 @@ export class ResizeObserver {
       }
     }
     if (entries.length > 0) this.callback(entries, this);
-    this.schedule();
-  }
+  };
 }
 
 export interface IntersectionObserverInit {
@@ -136,7 +167,7 @@ export class IntersectionObserver {
   private threshold: number;
   private targets: BlitzElement[];
   private states: Map<BlitzElement, boolean>;
-  private rafId: number;
+  private watchedDocs: Set<number>;
   private disposed: boolean;
 
   constructor(callback: IntersectionObserverCallback, options: IntersectionObserverInit = {
@@ -148,17 +179,25 @@ export class IntersectionObserver {
     this.threshold = options.threshold;
     this.targets = [];
     this.states = new Map<BlitzElement, boolean>();
-    this.rafId = 0;
+    this.watchedDocs = new Set<number>();
     this.disposed = false;
   }
 
   observe(target: BlitzElement): void {
+    if (this.disposed) return;
     for (let i = 0; i < this.targets.length; i++) {
       if (this.targets[i] === target) return;
     }
     this.targets.push(target);
-    this.states.set(target, false);
-    this.schedule();
+    if (!this.watchedDocs.has(target.doc)) {
+      this.watchedDocs.add(target.doc);
+      addLayoutChecker(
+        target.doc,
+        this.check,
+        LAYOUT_REASON_FRAME | LAYOUT_REASON_RESIZE | LAYOUT_REASON_VIEWPORT | LAYOUT_REASON_SCROLL,
+      );
+      this.check(target.doc, LAYOUT_REASON_RESIZE);
+    }
   }
 
   unobserve(target: BlitzElement): void {
@@ -168,18 +207,33 @@ export class IntersectionObserver {
     }
     this.targets = kept;
     this.states.delete(target);
+    this.syncWatchedDocs();
   }
 
   disconnect(): void {
     this.disposed = true;
-    if (this.rafId !== 0) cancelAnimationFrame(this.rafId);
-    this.rafId = 0;
     this.targets = [];
     this.states.clear();
+    this.watchedDocs.forEach((doc) => removeLayoutChecker(doc, this.check));
+    this.watchedDocs.clear();
+  }
+
+  private syncWatchedDocs(): void {
+    const needed = new Set<number>();
+    for (let i = 0; i < this.targets.length; i++) needed.add(this.targets[i].doc);
+    this.watchedDocs.forEach((doc) => {
+      if (!needed.has(doc)) {
+        removeLayoutChecker(doc, this.check);
+        this.watchedDocs.delete(doc);
+      }
+    });
   }
 
   private viewportRect(): DOMRect {
-    if (this.root !== null) return this.root.getBoundingClientRect();
+    if (this.root !== null) {
+      observerMetrics.rectQueries++;
+      return this.root.getBoundingClientRect();
+    }
     return new DOMRect(0, 0, window.innerWidth, window.innerHeight);
   }
 
@@ -197,21 +251,14 @@ export class IntersectionObserver {
     return overlap > area ? 1 : overlap / area;
   }
 
-  private schedule(): void {
-    if (this.disposed || this.rafId !== 0 || this.targets.length === 0) return;
-    const self = this;
-    this.rafId = requestAnimationFrame(() => {
-      self.rafId = 0;
-      self.poll();
-    });
-  }
-
-  private poll(): void {
-    if (this.disposed) return;
+  private check: LayoutChecker = (doc: number, reason: number) => {
+    if (this.disposed || reason === 0) return;
     const rootRect = this.viewportRect();
     const entries: IntersectionObserverEntry[] = [];
     for (let i = 0; i < this.targets.length; i++) {
       const target = this.targets[i];
+      if (target.doc !== doc) continue;
+      observerMetrics.rectQueries++;
       const rect = target.getBoundingClientRect();
       const ratio = this.ratio(rect, rootRect);
       const intersecting = ratio >= this.threshold;
@@ -227,8 +274,7 @@ export class IntersectionObserver {
       }
     }
     if (entries.length > 0) this.callback(entries, this);
-    this.schedule();
-  }
+  };
 }
 
 export interface MutationRecord {
@@ -256,21 +302,39 @@ interface MutationSubscription {
   attributeFilter: string[] | null;
 }
 
+/// One shared hook for every MutationObserver instance, registered only while
+/// at least one observer is active.
+const activeMutationObservers = new Set<MutationObserver>();
+let mutationHookId = 0;
+
+function ensureMutationDispatcher(): void {
+  if (mutationHookId !== 0) return;
+  mutationHookId = addMutationHook((raw: RawMutationRecord) => {
+    activeMutationObservers.forEach((obs) => obs.onRawMutation(raw));
+  });
+}
+
+function releaseMutationDispatcher(): void {
+  if (activeMutationObservers.size > 0 || mutationHookId === 0) return;
+  removeMutationHook(mutationHookId);
+  mutationHookId = 0;
+}
+
 export class MutationObserver {
   private callback: MutationCallback;
   private records: MutationRecord[];
   private subscriptions: MutationSubscription[];
-  private rafId: number;
+  private scheduled: boolean;
   private disposed: boolean;
-  private hookId: number;
 
   constructor(callback: MutationCallback) {
     this.callback = callback;
     this.records = [];
     this.subscriptions = [];
-    this.rafId = 0;
+    this.scheduled = false;
     this.disposed = false;
-    this.hookId = addMutationHook(this.onRawMutation);
+    activeMutationObservers.add(this);
+    ensureMutationDispatcher();
   }
 
   observe(target: BlitzNode, options: MutationObserverInit | null = null): void {
@@ -301,10 +365,6 @@ export class MutationObserver {
   takeRecords(): MutationRecord[] {
     const batch = this.records;
     this.records = [];
-    if (this.rafId !== 0) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = 0;
-    }
     return batch;
   }
 
@@ -322,7 +382,7 @@ export class MutationObserver {
     return false;
   }
 
-  private onRawMutation: (raw: RawMutationRecord) => void = (raw: RawMutationRecord) => {
+  onRawMutation(raw: RawMutationRecord): void {
     if (this.disposed || this.subscriptions.length === 0) return;
     let matched = false;
     for (let i = 0; i < this.subscriptions.length; i++) {
@@ -334,25 +394,25 @@ export class MutationObserver {
     if (!matched) return;
     const target = wrapNode(raw.target.handle, raw.target.doc);
     if (target === null) return;
+    observerMetrics.mutationDispatches++;
     this.records.push({ type: raw.type, target, attributeName: raw.attributeName });
-    if (this.rafId === 0) {
-      const self = this;
-      this.rafId = requestAnimationFrame(() => {
-        self.rafId = 0;
-        const batch = self.records;
-        self.records = [];
-        if (batch.length > 0) self.callback(batch, self);
+    if (!this.scheduled) {
+      this.scheduled = true;
+      queueMicrotask(() => {
+        this.scheduled = false;
+        const batch = this.records;
+        this.records = [];
+        if (batch.length > 0) this.callback(batch, this);
       });
     }
-  };
+  }
 
   disconnect(): void {
     this.disposed = true;
-    removeMutationHook(this.hookId);
-    if (this.rafId !== 0) cancelAnimationFrame(this.rafId);
-    this.rafId = 0;
     this.records = [];
     this.subscriptions = [];
+    activeMutationObservers.delete(this);
+    releaseMutationDispatcher();
   }
 }
 
@@ -361,6 +421,7 @@ export interface MediaQueryList {
   readonly matches: boolean;
   addEventListener(type: string, listener: (event: BlitzEvent) => void): void;
   removeEventListener(type: string, listener: (event: BlitzEvent) => void): void;
+  disconnect(): void;
 }
 
 function parseMediaQuery(media: string): [boolean, number] {
@@ -390,7 +451,8 @@ export class BlitzMediaQueryList implements MediaQueryList {
   private listeners: ((event: BlitzEvent) => void)[];
   private greater: boolean;
   private threshold: number;
-  private rafId: number;
+  private doc: number;
+  private disposed: boolean;
 
   constructor(media: string) {
     this.media = media;
@@ -399,13 +461,9 @@ export class BlitzMediaQueryList implements MediaQueryList {
     this.greater = greater;
     this.threshold = threshold;
     this.matches = this.evaluate();
-    this.rafId = 0;
-    if (media.indexOf("orientation: landscape") >= 0) {
-      this.greater = window.innerWidth >= window.innerHeight;
-    } else if (media.indexOf("orientation: portrait") >= 0) {
-      this.greater = window.innerWidth < window.innerHeight;
-    }
-    this.schedule();
+    this.doc = document.handle;
+    this.disposed = false;
+    addLayoutChecker(this.doc, this.check, LAYOUT_REASON_VIEWPORT);
   }
 
   private evaluate(): boolean {
@@ -420,20 +478,16 @@ export class BlitzMediaQueryList implements MediaQueryList {
       : window.innerWidth <= this.threshold;
   }
 
-  private schedule(): void {
-    const self = this;
-    this.rafId = requestAnimationFrame(() => {
-      self.rafId = 0;
-      const next = self.evaluate();
-      if (next !== self.matches) {
-        self.matches = next;
-        const ev = new BlitzEvent("change", null, null, 0, 0, 0, 0);
-        const snapshot = self.listeners.slice();
-        for (let i = 0; i < snapshot.length; i++) snapshot[i](ev);
-      }
-      self.schedule();
-    });
-  }
+  private check: LayoutChecker = (_doc: number, reason: number) => {
+    if (this.disposed || reason === 0) return;
+    const next = this.evaluate();
+    if (next !== this.matches) {
+      this.matches = next;
+      const ev = new BlitzEvent("change", null, null, 0, 0, 0, 0);
+      const snapshot = this.listeners.slice();
+      for (let i = 0; i < snapshot.length; i++) snapshot[i](ev);
+    }
+  };
 
   addEventListener(type: string, listener: (event: BlitzEvent) => void): void {
     if (type !== "change") return;
@@ -447,6 +501,12 @@ export class BlitzMediaQueryList implements MediaQueryList {
       if (this.listeners[i] !== listener) kept.push(this.listeners[i]);
     }
     this.listeners = kept;
+  }
+
+  disconnect(): void {
+    this.disposed = true;
+    this.listeners = [];
+    removeLayoutChecker(this.doc, this.check);
   }
 }
 

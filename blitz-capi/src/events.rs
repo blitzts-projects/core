@@ -45,6 +45,7 @@ pub(crate) struct Collector<'a> {
     nodes: &'a NodeMap,
     out: &'a mut Vec<QueuedEvent>,
     redraw: &'a mut bool,
+    layout_reason: &'a mut u32,
 }
 
 impl EventHandler for Collector<'_> {
@@ -57,6 +58,15 @@ impl EventHandler for Collector<'_> {
     ) {
         if event_state.redraw_is_requested() {
             *self.redraw = true;
+        }
+        match event.data {
+            DomEventData::Resize(_) | DomEventData::WindowResize(_) => {
+                *self.layout_reason |= crate::abi::LAYOUT_REASON_RESIZE;
+            }
+            DomEventData::Scroll(_) | DomEventData::ScrollEnd(_) => {
+                *self.layout_reason |= crate::abi::LAYOUT_REASON_SCROLL;
+            }
+            _ => {}
         }
         let mut handles = Vec::with_capacity(chain.len());
         for &id in chain {
@@ -134,12 +144,13 @@ pub(crate) fn drive_events(
     engine: Handle,
     doc_handle: Handle,
     drive: impl for<'a> FnOnce(&mut EventDriver<Collector<'a>>),
-) {
+) -> u32 {
     let collected = with_state(|s: &mut State| {
         let engine_state = s.engines.get_mut(&engine)?;
         let ds = engine_state.docs.get_mut(&doc_handle)?;
         let mut out = Vec::new();
         let mut redraw = false;
+        let mut layout_reason = 0;
         {
             let collector = Collector {
                 engine,
@@ -147,22 +158,27 @@ pub(crate) fn drive_events(
                 nodes: &ds.nodes,
                 out: &mut out,
                 redraw: &mut redraw,
+                layout_reason: &mut layout_reason,
             };
             let mut driver = EventDriver::new(&mut ds.doc, collector);
             drive(&mut driver);
         }
-        Some((out, redraw))
+        Some((out, redraw, layout_reason))
     });
-    if let Some((events, redraw)) = collected {
+    let mut reason = 0;
+    if let Some((events, redraw, layout_reason)) = collected {
+        reason = layout_reason;
         with_state(|s| {
             if let Some(engine) = s.engines.get_mut(&engine) {
                 engine.pending_events.extend(events);
                 engine.pending_redraw |= redraw;
+                engine.pending_layout_reason |= layout_reason;
             }
         });
     }
     flush_events();
     emit_redraw(engine, doc_handle);
+    reason
 }
 
 fn listener_for(

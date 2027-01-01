@@ -13,6 +13,8 @@ type blitz_animation_frame_callback = (arg0: number, arg1: number) => void;
 
 type blitz_resource_callback = (arg0: string, arg1: number) => void;
 
+type blitz_layout_callback = (arg0: number, arg1: number) => void;
+
 /** Return the C ABI version (2). */
 declare function blitzAbiVersion(): number;
 /** Create an engine bound to the calling thread; returns an engine handle. */
@@ -29,6 +31,10 @@ declare function blitzSetRedrawCallback(a: number, callback: blitz_redraw_callba
 declare function blitzSetAnimationFrameCallback(a: number, callback: blitz_animation_frame_callback): void;
 /** Register the retained resource-request callback for `engine`. */
 declare function blitzSetResourceCallback(a: number, callback: blitz_resource_callback): void;
+/** Register the retained layout-changed callback for `engine`. */
+declare function blitzSetLayoutCallback(a: number, callback: blitz_layout_callback): void;
+/** Set the layout notification reason mask for `doc` (0 disables). */
+declare function blitzDocumentWatchLayout(a: number, b: number): void;
 /** Deliver bytes for a pending resource request. */
 declare function blitzDocumentProvideResource(a: number, b: number, c: Uint8Array): void;
 /** Report a failed resource request. */
@@ -167,6 +173,8 @@ declare function blitzNodeClone(a: number): number;
 declare function blitzNodeBounds(a: number, b: Uint8Array): boolean;
 /** Write layout metrics [x, y, width, height, client_width, client_height, scroll_width, scroll_height, scroll_left, scroll_top, offset_left, offset_top] as 12 f64 into `out`. */
 declare function blitzNodeLayoutMetrics(a: number, b: Uint8Array): boolean;
+/** Enable or disable Blitz's native resize observation for `node`. */
+declare function blitzNodeObserveResize(a: number, b: boolean): void;
 /** Scroll an element to an absolute offset in CSS pixels. */
 declare function blitzNodeScrollTo(a: number, b: number, c: number): void;
 /** Scroll the viewport so an element is visible (block/inline: 0=start, 1=center, 2=end, 3=nearest). */

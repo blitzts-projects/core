@@ -1,5 +1,6 @@
 //! Document-level C ABI exports.
 
+use std::ffi::c_void;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,8 +19,8 @@ use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
 use crate::c_fn;
 use crate::events::{drive_events, flush_events};
 use crate::state::{
-    DocumentState, ERR_BUFFER_TOO_SMALL, ERR_NOT_FOUND, ERR_RENDER_FAILED, Handle, emit_redraw,
-    in_str, out_slice, with_state, write_bytes,
+    Callback, DocumentState, ERR_BUFFER_TOO_SMALL, ERR_NOT_FOUND, ERR_RENDER_FAILED, Handle,
+    LayoutFn, emit_redraw, in_str, mark_layout_reason, out_slice, with_state, write_bytes,
 };
 
 fn default_config(
@@ -122,13 +123,18 @@ c_fn! {
         if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
             return;
         }
-        with_state(|s| {
+        let engine = with_state(|s| {
             if let Some(ds) = find_doc(s, doc) {
                 let mut viewport = ds.doc.viewport_mut();
                 viewport.window_size = (width as u32, height as u32);
                 viewport.hidpi_scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+                return Some(ds.engine);
             }
+            None
         });
+        if let Some(engine) = engine {
+            mark_layout_reason(engine, crate::abi::LAYOUT_REASON_VIEWPORT);
+        }
     }
 }
 
@@ -178,6 +184,61 @@ c_fn! {
         });
         drive_events(engine, doc, |d| d.flush_pending_events());
         flush_events();
+
+        // Push one layout notification only when Blitz reports a real resize,
+        // viewport change or scroll, or when an observer explicitly requested
+        // frame-level position checks. Idle frames with only resize observers
+        // deliver nothing.
+        let (reason, owner) = with_state(|s| {
+            let pending = if let Some(e) = s.engines.get_mut(&engine) {
+                let r = e.pending_layout_reason;
+                e.pending_layout_reason = 0;
+                r
+            } else {
+                0
+            };
+            let Some(ds) = find_doc(s, doc) else {
+                return (0, 0);
+            };
+            (pending | (ds.layout_watch_mask & crate::abi::LAYOUT_REASON_FRAME), ds.engine)
+        });
+        if reason == 0 || owner == 0 {
+            return;
+        }
+        let layout_cb = with_state(|s| s.engines.get(&owner).and_then(|e| e.layout_callback));
+        if let Some(cb) = layout_cb {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                (cb.func)(doc, reason, cb.ctx);
+            }));
+        }
+    }
+}
+
+c_fn! {
+    /// Register the retained layout-changed callback for `engine`.
+    blitz_set_layout_callback(
+        engine: Handle,
+        func: Option<LayoutFn>,
+        ctx: *mut c_void,
+    ) -> () {
+        if let Some(func) = func {
+            with_state(|s| {
+                if let Some(e) = s.engines.get_mut(&engine) {
+                    e.layout_callback = Some(Callback { func, ctx });
+                }
+            });
+        }
+    }
+}
+
+c_fn! {
+    /// Enable or disable layout-changed notifications for `doc`.
+    blitz_document_watch_layout(doc: Handle, mask: u32) -> () {
+        with_state(|s| {
+            if let Some(ds) = find_doc(s, doc) {
+                ds.layout_watch_mask = mask;
+            }
+        });
     }
 }
 

@@ -1,6 +1,7 @@
 /// <reference path="./blitz.d.ts" />
-// End-to-end verification of ResizeObserver, IntersectionObserver,
-// MutationObserver and matchMedia over rAF-driven polling.
+// End-to-end verification of push-driven ResizeObserver, IntersectionObserver,
+// MutationObserver and matchMedia. No rAF polling: observers update when
+// `document.resolve()` pushes a layout notification.
 
 import { document, init, window } from "./dom.ts";
 import {
@@ -11,6 +12,7 @@ import {
   MutationObserver,
   ResizeObserver,
   matchMedia,
+  observerMetrics,
 } from "./observers.ts";
 
 init({
@@ -36,10 +38,8 @@ const ro = new ResizeObserver((entries) => {
   }
 });
 ro.observe(box);
-window.runAnimationFrame();
 box.style.width = "200px";
 document.resolve();
-window.runAnimationFrame();
 console.log("resize:", resizeLog.join(" | "));
 ro.disconnect();
 
@@ -53,15 +53,14 @@ const io = new IntersectionObserver((entries) => {
   }
 }, { root: null, threshold: 0.5 });
 io.observe(box);
-window.runAnimationFrame();
 box.style.position = "absolute";
 box.style.top = "900px";
 document.resolve();
-window.runAnimationFrame();
 console.log("intersection:", interLog.join(" | "));
 io.disconnect();
 
-// MutationObserver (subtree + attributeFilter)
+// MutationObserver (subtree + attributeFilter, batched in a microtask)
+console.log("mutation types:", MUTATION_CHILD_LIST, MUTATION_ATTRIBUTES, MUTATION_CHARACTER_DATA);
 const mutLog: string[] = [];
 const mo = new MutationObserver((records) => {
   for (let i = 0; i < records.length; i++) {
@@ -80,19 +79,55 @@ body.appendChild(added);
 added.setAttribute("data-x", "1");
 added.setAttribute("id", "ignored");
 added.textContent = "hi";
-window.runAnimationFrame();
-console.log("mutation:", mutLog.join(" | "));
-console.log("mutation types:", MUTATION_CHILD_LIST, MUTATION_ATTRIBUTES, MUTATION_CHARACTER_DATA);
-const taken = mo.takeRecords();
-console.log("takeRecords:", taken.length);
-mo.disconnect();
 
-// matchMedia
-const mq = matchMedia("(min-width: 500px)");
-let mqChanges = 0;
-mq.addEventListener("change", () => { mqChanges++; });
-console.log("mq initial:", mq.matches);
-document.setViewport(400, 600);
-window.runAnimationFrame();
-console.log("mq after:", mq.matches, "changes:", mqChanges);
-console.log("p0-observers-verify done");
+setTimeout(() => {
+  console.log("mutation:", mutLog.join(" | "));
+  mo.disconnect();
+
+  const takenObserver = new MutationObserver(() => {});
+  takenObserver.observe(body, { childList: true });
+  const probe = document.createElement("i");
+  body.appendChild(probe);
+  const taken = takenObserver.takeRecords();
+  console.log("takeRecords:", taken.length);
+  takenObserver.disconnect();
+
+  // matchMedia
+  const mq = matchMedia("(min-width: 500px)");
+  let mqChanges = 0;
+  mq.addEventListener("change", () => { mqChanges++; });
+  console.log("mq initial:", mq.matches);
+  document.setViewport(400, 600);
+  document.resolve();
+  console.log("mq after:", mq.matches, "changes:", mqChanges);
+  mq.disconnect();
+
+  // Idle cost: with no active observers, repeated resolves push zero
+  // notifications and perform zero observer layout queries.
+  const before = {
+    notifications: observerMetrics.layoutNotifications,
+    checks: observerMetrics.layoutChecks,
+    rects: observerMetrics.rectQueries,
+  };
+  for (let i = 0; i < 10; i++) document.resolve();
+  console.log(
+    "idle resolves:",
+    observerMetrics.layoutNotifications - before.notifications,
+    observerMetrics.layoutChecks - before.checks,
+    observerMetrics.rectQueries - before.rects,
+  );
+
+  // Active observer with unchanged layout: zero pushes and zero rect queries.
+  const ro2 = new ResizeObserver(() => {});
+  ro2.observe(box);
+  document.resolve(); // consume Blitz's initial `last_size: None` notification
+  const activeBefore = observerMetrics.rectQueries;
+  window.runAnimationFrame();
+  for (let i = 0; i < 10; i++) document.resolve();
+  console.log("active idle queries:", observerMetrics.rectQueries - activeBefore);
+  box.style.height = "120px";
+  document.resolve();
+  console.log("after real resize queries:", observerMetrics.rectQueries - activeBefore);
+  ro2.disconnect();
+  console.log("p0-observers-verify done");
+}, 0);

@@ -7,7 +7,8 @@ use blitz_dom::{LocalName, NodeData, QualName, ScrollBehavior, ScrollLogicalPosi
 use crate::c_fn;
 use crate::document::find_doc;
 use crate::state::{
-    Callback, ERR_NOT_FOUND, Handle, ListenerFn, in_str, out_slice, with_state, write_bytes,
+    Callback, ERR_NOT_FOUND, Handle, ListenerFn, in_str, mark_layout_reason, out_slice, with_state,
+    write_bytes,
 };
 
 c_fn! {
@@ -766,11 +767,27 @@ c_fn! {
 }
 
 c_fn! {
+    /// Enable or disable Blitz's native resize observation for `node`.
+    blitz_node_observe_resize(node: Handle, enabled: bool) -> () {
+        find_in_all(|ds| {
+            let id = ds.id(node)?;
+            if enabled {
+                ds.doc.observe_resize(id);
+            } else {
+                ds.doc.unobserve_resize(id);
+            }
+            Some(())
+        });
+    }
+}
+
+c_fn! {
     /// Scroll an element to an absolute offset in CSS pixels.
     blitz_node_scroll_to(node: Handle, x: f64, y: f64) -> () {
         find_in_all(|ds| {
             let id = ds.id(node)?;
             ds.doc.scroll_to(id, x, y, ScrollBehavior::Instant);
+            mark_layout_reason(ds.engine, crate::abi::LAYOUT_REASON_SCROLL);
             Some(())
         });
     }
@@ -788,6 +805,7 @@ c_fn! {
                 scroll_position(block),
                 scroll_position(inline),
             );
+            mark_layout_reason(ds.engine, crate::abi::LAYOUT_REASON_SCROLL);
             Some(())
         });
     }

@@ -25,6 +25,7 @@ pub enum CallbackId {
     Redraw,
     AnimationFrame,
     Resource,
+    Layout,
 }
 
 impl CallbackId {
@@ -36,6 +37,7 @@ impl CallbackId {
             Self::Redraw => "redraw",
             Self::AnimationFrame => "animation_frame",
             Self::Resource => "resource",
+            Self::Layout => "layout",
         }
     }
 
@@ -47,6 +49,7 @@ impl CallbackId {
             Self::Redraw => "blitz_redraw_callback",
             Self::AnimationFrame => "blitz_animation_frame_callback",
             Self::Resource => "blitz_resource_callback",
+            Self::Layout => "blitz_layout_callback",
         }
     }
 
@@ -81,6 +84,7 @@ impl CallbackId {
             Self::Redraw => &[AbiType::U32],
             Self::AnimationFrame => &[AbiType::U32, AbiType::F64],
             Self::Resource => &[AbiType::String, AbiType::U32],
+            Self::Layout => &[AbiType::U32, AbiType::U32],
         }
     }
 
@@ -98,6 +102,13 @@ impl CallbackId {
 pub const EVENT_FLAG_STOP_PROPAGATION: u32 = 1;
 pub const EVENT_FLAG_STOP_IMMEDIATE: u32 = 2;
 pub const EVENT_FLAG_PREVENT_DEFAULT: u32 = 4;
+
+/// Reasons a layout notification is pushed to scriptc (`LayoutFn` mask).
+pub const LAYOUT_REASON_RESIZE: u32 = 1;
+pub const LAYOUT_REASON_VIEWPORT: u32 = 2;
+pub const LAYOUT_REASON_SCROLL: u32 = 4;
+/// Requested by observers that depend on position changes without a resize event.
+pub const LAYOUT_REASON_FRAME: u32 = 8;
 
 /// ABI classes supported by scriptc's Native FFI (format 6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,6 +218,8 @@ bindings! {
     "Register the retained redraw-request callback."; blitzSetRedrawCallback / blitz_set_redraw_callback (V(T::U32), Cb(CallbackId::Redraw), Ctx(CallbackId::Redraw)) -> Void;
     "Register the retained animation-frame callback."; blitzSetAnimationFrameCallback / blitz_set_animation_frame_callback (V(T::U32), Cb(CallbackId::AnimationFrame), Ctx(CallbackId::AnimationFrame)) -> Void;
     "Register the retained resource-request callback for `engine`."; blitzSetResourceCallback / blitz_set_resource_callback (V(T::U32), Cb(CallbackId::Resource), Ctx(CallbackId::Resource)) -> Void;
+    "Register the retained layout-changed callback for `engine`."; blitzSetLayoutCallback / blitz_set_layout_callback (V(T::U32), Cb(CallbackId::Layout), Ctx(CallbackId::Layout)) -> Void;
+    "Set the layout notification reason mask for `doc` (0 disables)."; blitzDocumentWatchLayout / blitz_document_watch_layout (V(T::U32), V(T::U32)) -> Void;
     "Deliver bytes for a pending resource request."; blitzDocumentProvideResource / blitz_document_provide_resource (V(T::U32), V(T::U32), V(T::MutBytes)) -> Void;
     "Report a failed resource request."; blitzDocumentFailResource / blitz_document_fail_resource (V(T::U32), V(T::U32), V(T::String)) -> Void;
     "Request a URL through the engine's resource provider."; blitzDocumentFetchResource / blitz_document_fetch_resource (V(T::U32), V(T::String)) -> U32;
@@ -279,6 +292,7 @@ bindings! {
     "Deep-clone a node."; blitzNodeClone / blitz_node_clone (V(T::U32)) -> U32;
     "Write layout bounds [x, y, width, height] as 4 f32 into `out`."; blitzNodeBounds / blitz_node_bounds (V(T::U32), V(T::MutBytes)) -> Bool;
     "Write layout metrics [x, y, width, height, client_width, client_height, scroll_width, scroll_height, scroll_left, scroll_top, offset_left, offset_top] as 12 f64 into `out`."; blitzNodeLayoutMetrics / blitz_node_layout_metrics (V(T::U32), V(T::MutBytes)) -> Bool;
+    "Enable or disable Blitz's native resize observation for `node`."; blitzNodeObserveResize / blitz_node_observe_resize (V(T::U32), V(T::Bool)) -> Void;
     "Scroll an element to an absolute offset in CSS pixels."; blitzNodeScrollTo / blitz_node_scroll_to (V(T::U32), V(T::F64), V(T::F64)) -> Void;
     "Scroll the viewport so an element is visible (block/inline: 0=start, 1=center, 2=end, 3=nearest)."; blitzNodeScrollIntoView / blitz_node_scroll_into_view (V(T::U32), V(T::U32), V(T::U32)) -> Void;
     "Return true if the node is an element."; blitzNodeIsElement / blitz_node_is_element (V(T::U32)) -> Bool;
@@ -467,6 +481,7 @@ pub fn typescript_declarations() -> String {
         CallbackId::Redraw,
         CallbackId::AnimationFrame,
         CallbackId::Resource,
+        CallbackId::Layout,
     ] {
         let params: Vec<String> = id
             .params()
@@ -528,6 +543,7 @@ pub fn c_header() -> String {
         CallbackId::Redraw,
         CallbackId::AnimationFrame,
         CallbackId::Resource,
+        CallbackId::Layout,
     ] {
         let mut params: Vec<String> = id
             .params()
