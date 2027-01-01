@@ -1105,6 +1105,44 @@ export class BlitzElement extends BlitzNode {
   }
   set className(v: string) { this.setAttribute("class", v); }
 
+  // Common reflected HTML attributes used by mainstream UI frameworks.
+  get lang(): string { return this.getAttribute("lang") ?? ""; }
+  set lang(v: string) { this.setAttribute("lang", v); }
+  get dir(): string { return this.getAttribute("dir") ?? ""; }
+  set dir(v: string) { this.setAttribute("dir", v); }
+  get title(): string { return this.getAttribute("title") ?? ""; }
+  set title(v: string) { this.setAttribute("title", v); }
+  get name(): string { return this.getAttribute("name") ?? ""; }
+  set name(v: string) { this.setAttribute("name", v); }
+  get content(): string { return this.getAttribute("content") ?? ""; }
+  set content(v: string) { this.setAttribute("content", v); }
+  get src(): string { return this.getAttribute("src") ?? ""; }
+  set src(v: string) { this.setAttribute("src", v); }
+  get href(): string { return this.getAttribute("href") ?? ""; }
+  set href(v: string) { this.setAttribute("href", v); }
+  get rel(): string { return this.getAttribute("rel") ?? ""; }
+  set rel(v: string) { this.setAttribute("rel", v); }
+  // `value` is inherited from BlitzNode (backed by blitzNodeGetValue/SetValue)
+  // so form reset and input state stay consistent with the C ABI.
+  get placeholder(): string { return this.getAttribute("placeholder") ?? ""; }
+  set placeholder(v: string) { this.setAttribute("placeholder", v); }
+  get alt(): string { return this.getAttribute("alt") ?? ""; }
+  set alt(v: string) { this.setAttribute("alt", v); }
+  get target(): string { return this.getAttribute("target") ?? ""; }
+  set target(v: string) { this.setAttribute("target", v); }
+  get role(): string { return this.getAttribute("role") ?? ""; }
+  set role(v: string) { this.setAttribute("role", v); }
+  get tabIndex(): number { return parseInt(this.getAttribute("tabindex") ?? "0", 10); }
+  set tabIndex(v: number) { this.setAttribute("tabindex", v.toString()); }
+  get hidden(): boolean { return this.hasAttribute("hidden"); }
+  set hidden(v: boolean) { if (v) this.setAttribute("hidden", ""); else this.removeAttribute("hidden"); }
+  get draggable(): boolean { return this.getAttribute("draggable") === "true"; }
+  set draggable(v: boolean) { this.setAttribute("draggable", v ? "true" : "false"); }
+  get contentEditable(): string { return this.getAttribute("contenteditable") ?? "false"; }
+  set contentEditable(v: string) { this.setAttribute("contenteditable", v); }
+  get innerText(): string { return this.textContent; }
+  set innerText(v: string) { this.textContent = v; }
+
   getAttribute(name: string): string | null {
     const out = new Uint8Array(4096);
     const len = blitzNodeGetAttribute(this.handle, name, out);
@@ -1228,6 +1266,10 @@ export class BlitzElement extends BlitzNode {
         : child;
       this.insertBefore(node, ref);
     }
+  }
+  replaceChildren(...children: (BlitzNode | string)[]): void {
+    while (this.firstChild !== null) this.removeChild(this.firstChild);
+    this.append(...children);
   }
 
   addEventListener(
@@ -2557,14 +2599,22 @@ export class BlitzDocument {
     return null;
   }
 
-  get documentElement(): BlitzElement | null {
-    return this.findChildElement(wrap(blitzDocumentRoot(this.handle), this.handle), "HTML");
+  get documentElement(): BlitzElement {
+    const root = wrap(blitzDocumentRoot(this.handle), this.handle);
+    if (root instanceof BlitzElement && root.tagName === "HTML") return root;
+    return this.findChildElement(root, "HTML") ?? this.createElement("html");
   }
-  get head(): BlitzElement | null {
-    return this.findChildElement(this.documentElement, "HEAD");
+  get head(): BlitzElement {
+    return this.findChildElement(this.documentElement, "HEAD") ?? this.createElement("head");
   }
-  get body(): BlitzElement | null {
-    return this.findChildElement(this.documentElement, "BODY");
+  get body(): BlitzElement {
+    return this.findChildElement(this.documentElement, "BODY") ?? this.createElement("body");
+  }
+  get fullscreenElement(): BlitzElement | null {
+    return this.hasFocus() ? this.documentElement : null;
+  }
+  hasFocus(): boolean {
+    return true;
   }
   get defaultView(): BlitzWindow {
     return this.window;
