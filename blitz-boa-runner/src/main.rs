@@ -13,6 +13,7 @@
 
 mod ffi;
 mod ffi_main;
+mod net;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -40,6 +41,8 @@ struct Options {
     dump_dom: bool,
     dump_errors: usize,
     shim: bool,
+    web_origin: Option<Url>,
+    web_meta: bool,
     json: Option<PathBuf>,
 }
 
@@ -59,6 +62,8 @@ fn parse_args() -> Result<Options, String> {
     let mut dump_dom = false;
     let mut dump_errors = 30usize;
     let mut shim = true;
+    let mut web_origin = None;
+    let mut web_meta = false;
     let mut json = None;
 
     while let Some(arg) = args.next() {
@@ -98,10 +103,15 @@ fn parse_args() -> Result<Options, String> {
             }
             "--dump-dom" => dump_dom = true,
             "--no-shim" => shim = false,
+            "--web-origin" => {
+                let raw = args.next().ok_or("--web-origin requires a value")?;
+                web_origin = Some(Url::parse(&raw).map_err(|e| format!("invalid --web-origin: {e}"))?);
+            }
+            "--web-meta" => web_meta = true,
             "--json" => json = Some(PathBuf::from(args.next().ok_or("--json requires a value")?)),
             "--help" | "-h" => {
                 println!(
-                    "Usage (FFI backend, default):\n  blitz-boa-runner --entry <main.js> [--ffi ffi.json] [--lib libblitz_capi.so] [--import-map map.json] [--ticks N]\n\nUsage (Web DOM backend):\n  blitz-boa-runner --mode web <index.html> [--budget-ms N] [--max-ticks N] [--dump-dom] [--json <path>]"
+                    "Usage (FFI backend, default):\n  blitz-boa-runner --entry <main.js> [--ffi ffi.json] [--lib libblitz_capi.so] [--import-map map.json] [--ticks N]\n\nUsage (Web DOM backend):\n  blitz-boa-runner --mode web <index.html> [--budget-ms N] [--max-ticks N] [--dump-dom] [--json <path>] [--web-origin <url>] [--web-meta]"
                 );
                 process::exit(0);
             }
@@ -128,6 +138,8 @@ fn parse_args() -> Result<Options, String> {
         dump_dom,
         dump_errors,
         shim,
+        web_origin,
+        web_meta,
         json,
     })
 }
@@ -189,10 +201,25 @@ fn run(opts: Options) -> Result<(), String> {
         .html
         .canonicalize()
         .map_err(|e| format!("{}: {e}", opts.html.display()))?;
-    let html = fs::read_to_string(&html_path)
+    let mut html = fs::read_to_string(&html_path)
         .map_err(|e| format!("read {}: {e}", html_path.display()))?;
-    let base_url = Url::from_file_path(&html_path)
-        .map_err(|_| format!("invalid file URL for {}", html_path.display()))?;
+    let web_meta = opts.web_meta || opts.web_origin.is_some();
+    if web_meta && !html.contains(r#"name="openidea-web""#) {
+        // Activates OpenIDEA's `webBridge.ts` (WebSocket IPC shim) without
+        // modifying the built bundle when running against `openidea-server --web`.
+        if let Some(pos) = html.find("</head>") {
+            html.insert_str(pos, r#"<meta name="openidea-web" content="1">"#);
+        }
+    }
+    let base_url = opts
+        .web_origin
+        .clone()
+        .unwrap_or_else(|| Url::from_file_path(&html_path).expect("valid file URL"));
+    let dist_root = html_path
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
+    let mut bridge = net::NetBridge::new(dist_root, opts.web_origin.clone());
 
     let mut doc = ScriptDocument::from_html(
         &html,
@@ -202,14 +229,20 @@ fn run(opts: Options) -> Result<(), String> {
             ..Default::default()
         },
     )
+    .with_fetcher(bridge.fetcher())
     .without_timer_thread()
     .with_virtual_time();
 
     let wall_start = Instant::now();
     if opts.shim {
+        if opts.web_origin.is_some() {
+            doc.eval("window.__BLITZ_DIRECT_WEB__ = true;");
+        }
         doc.eval(WEB_COMPAT_SHIM);
     }
     doc.execute_scripts();
+    let initial_messages = doc.take_messages();
+    bridge.pump(&mut doc, initial_messages);
     let mut errors = doc.take_js_errors();
     let mut ticks = 1usize;
 
@@ -217,9 +250,15 @@ fn run(opts: Options) -> Result<(), String> {
     while ticks < opts.max_ticks && wall_start.elapsed() < opts.budget {
         doc.poll(None);
         doc.inner_mut().resolve_at_time_origin();
+        let pending = doc.take_messages();
+        bridge.pump(&mut doc, pending);
         errors.extend(doc.take_js_errors());
 
         let Some(deadline) = doc.next_deadline() else {
+            if bridge.has_open_sockets() {
+                std::thread::sleep(Duration::from_millis(2));
+                continue;
+            }
             break;
         };
         if deadline > virtual_deadline {
@@ -228,16 +267,27 @@ fn run(opts: Options) -> Result<(), String> {
         if deadline <= doc.clock_now() {
             // Timers that are due but still pending: nudge virtual time forward
             // so the next poll sees them as expired.
+            if bridge.has_open_sockets() {
+                std::thread::sleep(Duration::from_millis(2));
+            }
             doc.advance_clock_to(doc.clock_now() + Duration::from_millis(1));
         } else {
+            if bridge.has_open_sockets() {
+                // Let real network I/O arrive instead of burning virtual ticks.
+                std::thread::sleep(Duration::from_millis(2));
+                continue;
+            }
             doc.advance_clock_to(deadline);
         }
         ticks += 1;
     }
     // Final layout pass so the reported DOM reflects the last tick.
     doc.inner_mut().resolve_at_time_origin();
+    let final_messages = doc.take_messages();
+    bridge.pump(&mut doc, final_messages);
     errors.extend(doc.take_js_errors());
-    let messages = doc.take_messages();
+    let mut messages = bridge.take_extra_messages();
+    messages.extend(doc.take_messages());
 
     let inner = doc.inner();
     let node_count = inner.query_selector_all("*").map(|v| v.len()).unwrap_or(0);
@@ -309,6 +359,8 @@ fn run(opts: Options) -> Result<(), String> {
             "messages": messages,
             "error_count": errors.len(),
             "errors": errors,
+            "web_origin": opts.web_origin.as_ref().map(|u| u.as_str()),
+            "web_meta": web_meta,
             "dom_text_preview": preview,
         });
         if let Some(parent) = json_path.parent() {

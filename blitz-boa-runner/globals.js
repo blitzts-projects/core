@@ -238,6 +238,111 @@
       }
     };
   }
+  // In headless backend mode there is no browser tab/iframe container.
+  // Make `window === window.top` false so the app skips a multi-tab iframe
+  // shell (`document.implementation.createHTMLDocument`) and boots a single
+  // workbench window directly via `initWebRuntime()` + `workbenchBoot()`.
+  if (globalThis.__BLITZ_DIRECT_WEB__ && typeof window !== "undefined" && window.top === window) {
+    try { Object.defineProperty(window, "top", { value: null, configurable: true }); }
+    catch (_) { try { window.top = null; } catch (_) {} }
+  }
+  // Standard WebSocket backed by the runner's network bridge over
+  // `__blitz_send_message` / `__blitz_net_dispatch`. This lets browser-style
+  // backends (e.g. `openidea-server --web` via `platform/webBridge.ts`) run
+  // unmodified under Boa.
+  if (typeof globalThis.WebSocket === "undefined" && typeof __blitz_send_message === "function") {
+    const sockets = new Map();
+    let nextSocketId = 1;
+    const sendNet = (payload) => __blitz_send_message(JSON.stringify(payload));
+
+    globalThis.__blitz_net_dispatch = function (msg) {
+      const entry = sockets.get(msg.id);
+      if (!entry || entry.closed) return;
+      const ws = entry.ws;
+      if (msg.type === "open") ws.readyState = 1;
+      if (msg.type === "close") {
+        if (entry.closed) return;
+        entry.closed = true;
+        ws.readyState = 3;
+      }
+      const event = {
+        type: msg.type,
+        target: ws,
+        currentTarget: ws,
+        data: msg.data,
+        code: msg.code,
+        reason: msg.reason,
+        wasClean: msg.wasClean,
+        message: msg.message,
+        preventDefault() {},
+        stopPropagation() {},
+        stopImmediatePropagation() {},
+      };
+      const on = ws["on" + msg.type];
+      if (typeof on === "function") {
+        try { on.call(ws, event); } catch (e) { __blitz_send_message("WebSocket on" + msg.type + " error: " + String(e)); }
+      }
+      for (const cb of [...(entry.listeners.get(msg.type) || [])]) {
+        try { cb.call(ws, event); } catch (e) { __blitz_send_message("WebSocket listener error: " + String(e)); }
+      }
+      if (entry.closed) sockets.delete(msg.id);
+    };
+
+    const CONNECTING = 0, OPEN = 1, CLOSING = 2, CLOSED = 3;
+    globalThis.WebSocket = class WebSocket {
+      constructor(url, protocols) {
+        this.url = String(url);
+        this.readyState = CONNECTING;
+        this.bufferedAmount = 0;
+        this.extensions = "";
+        this.protocol = Array.isArray(protocols) ? (protocols[0] || "") : (protocols || "");
+        this.binaryType = "blob";
+        this.onopen = null;
+        this.onmessage = null;
+        this.onerror = null;
+        this.onclose = null;
+        const id = nextSocketId++;
+        this._id = id;
+        sockets.set(id, { ws: this, listeners: new Map(), closed: false });
+        sendNet({ __blitz_net: "ws_connect", id, url: this.url });
+      }
+      send(data) {
+        if (this.readyState !== OPEN) throw new Error("WebSocket is not open");
+        const payload = typeof data === "string" ? data : String(data);
+        this.bufferedAmount += payload.length;
+        sendNet({ __blitz_net: "ws_send", id: this._id, data: payload });
+        this.bufferedAmount = Math.max(0, this.bufferedAmount - payload.length);
+      }
+      close(code = 1000, reason = "") {
+        if (this.readyState === CLOSED || this.readyState === CLOSING) return;
+        this.readyState = CLOSING;
+        sendNet({ __blitz_net: "ws_close", id: this._id, code, reason: String(reason) });
+        __blitz_net_dispatch({ id: this._id, type: "close", code, reason: String(reason), wasClean: true });
+      }
+      addEventListener(type, listener) {
+        if (!listener) return;
+        const entry = sockets.get(this._id);
+        if (!entry) return;
+        let set = entry.listeners.get(String(type));
+        if (!set) entry.listeners.set(String(type), (set = new Set()));
+        set.add(listener);
+      }
+      removeEventListener(type, listener) {
+        sockets.get(this._id)?.listeners.get(String(type))?.delete(listener);
+      }
+      dispatchEvent(event) {
+        if (!event) return false;
+        const on = this["on" + event.type];
+        if (typeof on === "function") on.call(this, event);
+        for (const cb of [...(sockets.get(this._id)?.listeners.get(event.type) || [])]) cb.call(this, event);
+        return !(event.cancelable && event.defaultPrevented);
+      }
+    };
+    globalThis.WebSocket.CONNECTING = CONNECTING;
+    globalThis.WebSocket.OPEN = OPEN;
+    globalThis.WebSocket.CLOSING = CLOSING;
+    globalThis.WebSocket.CLOSED = CLOSED;
+  }
   // Boa runtime does not provide the Web Performance API.
   if (typeof globalThis.performance === "undefined" || typeof globalThis.performance?.now !== "function") {
     const timeOrigin = Date.now();
@@ -289,6 +394,12 @@
         Object.defineProperty(document, "hidden", { value: false, configurable: true });
       }
     } catch (_) {}
+    if (typeof document.hasFocus !== "function") {
+      document.hasFocus = function hasFocus() { return true; };
+    }
+    if (typeof document.hasFocus === "function") {
+      try { document.hasFocus(); } catch (_) { document.hasFocus = function hasFocus() { return true; }; }
+    }
     try {
       if (document.baseURI === undefined) {
         Object.defineProperty(document, "baseURI", { get: () => location.href, configurable: true });
