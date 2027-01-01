@@ -44,7 +44,7 @@ import {
   setFetchContext,
   setNetworkProvider,
 } from "./fetch.ts";
-import { AbortController, AbortError, AbortSignal, isAbortError } from "./abort.ts";
+import { AbortError, isAbortError } from "./abort.ts";
 import { Blob, FormData, encodeFormData, formDataBoundary } from "./form-data.ts";
 import { DOMStringMap } from "./dataset.ts";
 import { CSS } from "./css-utils.ts";
@@ -81,7 +81,7 @@ export {
   DomKeyboardEvent as KeyboardEvent, DomMessageEvent as MessageEvent,
   DomMouseEvent as MouseEvent, DomPointerEvent as PointerEvent,
   DomStorageEvent as StorageEvent, DomUIEvent as UIEvent, DomWheelEvent as WheelEvent,
-  AbortController, AbortError, AbortSignal, Blob, DOMStringMap, File, FileList, FormData,
+  AbortError, Blob, DOMStringMap, File, FileList, FormData,
   Headers, Request, Response, Storage, domFetch as fetch, encodeFormData, formDataBoundary,
   isAbortError, localStorage, sessionStorage, setFileDialogResult, registerVirtualFile,
   setNetworkProvider,
@@ -2179,8 +2179,6 @@ export class BlitzWindow {
   doc: number;
   engine: number;
   readonly performance: Performance;
-  readonly AbortController: typeof AbortController = AbortController;
-  readonly AbortSignal: typeof AbortSignal = AbortSignal;
   readonly Blob: typeof Blob = Blob;
   readonly Event: typeof DomEvent = DomEvent;
   readonly CustomEvent: typeof DomCustomEvent = DomCustomEvent;

@@ -7,7 +7,7 @@
 //! inside the JS layer: the C ABI uses `reqwest` by default, or delegates to a
 //! host-provided `setNetworkProvider` callback.
 
-import { AbortError, AbortSignal } from "./abort.ts";
+import { AbortError } from "./abort.ts";
 import { Blob, FormData, encodeFormData, formDataBoundary } from "./form-data.ts";
 
 const fetchDecoder = new TextDecoder();
@@ -222,8 +222,13 @@ interface PendingFetch {
 }
 
 function abortError(reason: unknown): Error {
-  if (reason instanceof Error) return reason;
-  return new AbortError(typeof reason === "string" ? reason : "The operation was aborted.");
+  if (reason instanceof AbortError) return reason;
+  if (reason instanceof Error && reason.name === "AbortError") return reason;
+  if (typeof reason === "string") return new AbortError(reason);
+  // Host AbortSignal.timeout() uses a TimeoutError reason, but fetch must
+  // reject with AbortError per the Web standard.
+  if (reason instanceof Error) return new AbortError(reason.message);
+  return new AbortError();
 }
 
 export type NetworkProvider = (

@@ -53,7 +53,7 @@ console.log("selectors: OK");
 // access [SC2020], so it is never installed globally: the codemod rewrites
 // bare `FormData` and `window.FormData` to an import from `@blitzts/dom`.
 assert(typeof Event === "function" && typeof CustomEvent === "function", "Event / CustomEvent globals");
-assert(typeof AbortController === "function", "AbortController global");
+assert(typeof AbortController === "function" && typeof AbortSignal === "function", "AbortController / AbortSignal globals");
 assert(typeof URLSearchParams === "function" && typeof fetch === "function", "URLSearchParams / fetch globals");
 assert(new Event("compat:evt", { composed: true }).composed === true, "Event.composed init");
 assert(globalThis.localStorage === window.localStorage, "localStorage global binding");

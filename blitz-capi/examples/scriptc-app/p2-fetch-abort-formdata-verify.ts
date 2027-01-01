@@ -3,9 +3,7 @@
 //! their integration with fetch() against the local HTTP test server.
 
 import {
-  AbortController,
   AbortError,
-  AbortSignal,
   Blob,
   FormData,
   Request,
@@ -158,7 +156,7 @@ async function run(): Promise<void> {
   } catch (err) {
     if (!(err instanceof Error) || err.name !== "AbortError") fail("in-flight abort reject is not AbortError");
   }
-  console.log("in-flight abort:", live.signal.aborted, live.signal.reason instanceof AbortError);
+  console.log("in-flight abort:", live.signal.aborted, isAbortError(live.signal.reason));
 
   // 7. AbortSignal.timeout and AbortSignal.abort
   const timedOut = fetch(BASE + "/slow", { signal: AbortSignal.timeout(60) });
