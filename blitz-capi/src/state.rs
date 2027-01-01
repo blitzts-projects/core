@@ -281,6 +281,10 @@ pub struct State {
     pub pending_resources: HashMap<Handle, (Handle, String, Box<dyn blitz_traits::net::NetHandler>)>,
     /// Selected files for `<input type="file">` nodes, keyed by `(doc, node)`.
     pub selected_files: HashMap<(Handle, Handle), Vec<PathBuf>>,
+    /// Dirty values of form controls whose Blitz text editor has not been
+    /// initialized yet; kept separate from the default `value` attribute so
+    /// `form.reset()` restores the original default.
+    pub dirty_values: HashMap<(Handle, Handle), String>,
 }
 
 impl State {

@@ -45,6 +45,13 @@ import {
 
 export { File, FileList, Headers, Request, Response, domFetch as fetch, setNetworkProvider, setFileDialogResult, registerVirtualFile };
 
+/** Serialize a form's data set (including selected files) to JSON without sending it. */
+export function serializeForm(form: BlitzElement, submitter?: BlitzElement): string {
+  const out = new Uint8Array(65536);
+  const len = blitzDocumentSerializeForm(form.doc, form.handle, submitter?.handle ?? 0, out);
+  return len < 0 ? "" : decoder.decode(out.subarray(0, len));
+}
+
 export const ELEMENT_NODE = 1;
 export const TEXT_NODE = 3;
 export const COMMENT_NODE = 8;
@@ -1116,6 +1123,29 @@ export class BlitzElement extends BlitzNode {
 
   click(): void {
     blitzDocumentSynthesizeClick(this.doc, this.handle);
+  }
+
+  get type(): string {
+    return this.getAttribute("type") ?? "";
+  }
+  set type(v: string) {
+    this.setAttribute("type", v);
+  }
+
+  /** Submit a form directly, without firing a `submit` event. */
+  submit(): void {
+    if (this.tagName !== "FORM") return;
+    blitzDocumentSubmitForm(this.doc, this.handle, 0);
+  }
+  /** Submit a form with `submit` event + `preventDefault()` support. */
+  requestSubmit(submitter?: BlitzElement): void {
+    if (this.tagName !== "FORM") return;
+    blitzDocumentDispatchEvent(this.doc, this.handle, "submit", submitter?.handle ?? 0);
+  }
+  /** Reset a form's controls and selected files with a cancelable `reset` event. */
+  reset(): void {
+    if (this.tagName !== "FORM") return;
+    blitzDocumentDispatchEvent(this.doc, this.handle, "reset", 0);
   }
 
   private layoutMetrics(): Float64Array | null {

@@ -14,8 +14,9 @@ use blitz_dom::{Document, EventDriver, EventHandler};
 use blitz_traits::events::{DomEvent, DomEventData, EventState};
 
 use crate::abi::{EVENT_FLAG_PREVENT_DEFAULT, EVENT_FLAG_STOP_IMMEDIATE, EVENT_FLAG_STOP_PROPAGATION};
+use crate::c_fn;
 use crate::state::{
-    Callback, Engine, EventFn, Handle, ListenerFn, NodeMap, State, emit_redraw, with_state,
+    Callback, Engine, EventFn, Handle, ListenerFn, NodeMap, State, emit_redraw, in_str, with_state,
 };
 
 const PHASE_CAPTURE: u32 = 1;
@@ -37,6 +38,8 @@ pub struct QueuedEvent {
     pub delta_x: f32,
     pub delta_y: f32,
     pub bubbles: bool,
+    /// Handle of the submit button for `submit` events, otherwise 0.
+    pub submitter: Handle,
 }
 
 pub(crate) struct Collector<'a> {
@@ -58,6 +61,12 @@ impl EventHandler for Collector<'_> {
     ) {
         if event_state.redraw_is_requested() {
             *self.redraw = true;
+        }
+        // Form submit/reset default actions are driven from `flush_events`
+        // after scriptc listeners have had a chance to call `preventDefault()`.
+        if matches!(event.data, DomEventData::Submit(_) | DomEventData::Reset(_)) {
+            event_state.prevent_default();
+            return;
         }
         match event.data {
             DomEventData::Resize(_) | DomEventData::WindowResize(_) => {
@@ -92,6 +101,7 @@ impl EventHandler for Collector<'_> {
             delta_x,
             delta_y,
             bubbles: event.bubbles,
+            submitter: 0,
         });
     }
 }
@@ -304,13 +314,68 @@ pub fn flush_events() {
             }
         }
         if event.name == "click" && !prevented {
-            if let Some(change) = crate::file::file_input_change_event(&event) {
+            let follow_up = crate::file::file_input_change_event(&event)
+                .or_else(|| crate::form::form_click_event(&event));
+            if let Some(next) = follow_up {
                 with_state(|s| {
                     if let Some(engine) = s.engines.get_mut(&event.engine) {
-                        engine.pending_events.push(change);
+                        engine.pending_events.push(next);
                     }
                 });
             }
+        }
+        if !prevented && event.name == "submit" {
+            crate::form::submit_form(event.doc, event.target, event.submitter);
+        }
+        if !prevented && event.name == "reset" {
+            crate::form::reset_form(event.doc, event.target);
+        }
+    }
+}
+
+c_fn! {
+    /// Dispatch a named cancelable/bubbling event on `node` through the DOM event queue.
+    blitz_document_dispatch_event(
+        doc: Handle,
+        node: Handle,
+        name_ptr: *const u8,
+        name_len: usize,
+        submitter: Handle,
+    ) -> () {
+        let Some(name) = (unsafe { in_str(name_ptr, name_len) }) else { return };
+        let queued = with_state(|s| {
+            let (doc_handle, engine, id) = crate::file::find_node(s, node)?;
+            if doc_handle != doc {
+                return None;
+            }
+            let ds = s.engines.get(&engine)?.docs.get(&doc_handle)?;
+            let chain = ds.doc.node_chain(id).iter()
+                .filter_map(|nid| ds.nodes.node_id_to_handle(*nid))
+                .collect();
+            Some(QueuedEvent {
+                engine,
+                doc,
+                target: node,
+                chain,
+                name: name.to_string(),
+                x: 0.0,
+                y: 0.0,
+                key: 0,
+                modifiers: 0,
+                button: 0,
+                delta_x: 0.0,
+                delta_y: 0.0,
+                bubbles: true,
+                submitter,
+            })
+        });
+        if let Some(ev) = queued {
+            with_state(|s| {
+                if let Some(engine) = s.engines.get_mut(&ev.engine) {
+                    engine.pending_events.push(ev);
+                }
+            });
+            flush_events();
         }
     }
 }

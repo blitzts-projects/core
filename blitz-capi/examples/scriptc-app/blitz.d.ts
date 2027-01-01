@@ -407,6 +407,14 @@ declare function blitzNodeGetFileMeta(a: number, b: number, c: Uint8Array): bool
 declare function blitzNodeReadFile(a: number, b: number, c: Uint8Array): number;
 /** Clear the selected files on a file input node. */
 declare function blitzNodeClearFiles(a: number): void;
+/** Submit a form (including selected file entries) via the async HTTP bridge. */
+declare function blitzDocumentSubmitForm(a: number, b: number, c: number): number;
+/** Serialize a form as JSON without sending the request. */
+declare function blitzDocumentSerializeForm(a: number, b: number, c: number, d: Uint8Array): number;
+/** Reset a form's controls and file inputs. */
+declare function blitzDocumentResetForm(a: number, b: number): void;
+/** Dispatch a named cancelable/bubbling event on a node through the DOM event queue. */
+declare function blitzDocumentDispatchEvent(a: number, b: number, c: string, d: number): void;
 /** Register the retained async network-request callback for `engine` (enabled 0 clears it). */
 declare function blitzSetNetworkCallback(a: number, callback: blitz_network_request_callback, b: number): void;
 /** Register the retained fetch-response delivery callback for `engine`. */

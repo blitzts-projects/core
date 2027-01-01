@@ -216,6 +216,10 @@ int32_t blitz_node_get_file_path(uint32_t a, uint32_t b, uint8_t *c_ptr, size_t 
 bool blitz_node_get_file_meta(uint32_t a, uint32_t b, uint8_t *c_ptr, size_t c_len);
 int32_t blitz_node_read_file(uint32_t a, uint32_t b, uint8_t *c_ptr, size_t c_len);
 void blitz_node_clear_files(uint32_t a);
+uint32_t blitz_document_submit_form(uint32_t a, uint32_t b, uint32_t c);
+int32_t blitz_document_serialize_form(uint32_t a, uint32_t b, uint32_t c, uint8_t *d_ptr, size_t d_len);
+void blitz_document_reset_form(uint32_t a, uint32_t b);
+void blitz_document_dispatch_event(uint32_t a, uint32_t b, const uint8_t *c_ptr, size_t c_len, uint32_t d);
 void blitz_set_network_callback(uint32_t a, blitz_network_request_callback callback, void *ctx, uint32_t b);
 void blitz_set_fetch_response_callback(uint32_t a, blitz_fetch_response_callback callback, void *ctx);
 uint32_t blitz_document_fetch_start(uint32_t a, const uint8_t *b_ptr, size_t b_len, const uint8_t *c_ptr, size_t c_len, const uint8_t *d_ptr, size_t d_len, uint8_t *e_ptr, size_t e_len);

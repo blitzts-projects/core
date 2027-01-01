@@ -199,6 +199,21 @@ c_fn! {
             }
             Some(())
         });
+        if name == "value" {
+            with_state(|s| {
+                let engines = &s.engines;
+                let dirty_values = &mut s.dirty_values;
+                for (&doc_handle, ds) in engines.values().flat_map(|e| e.docs.iter()) {
+                    if ds.nodes.node_id(node).is_some() {
+                        dirty_values.remove(&(doc_handle, node));
+                        break;
+                    }
+                }
+            });
+        }
+        if name == "type" && value == "file" {
+            crate::form::ensure_file_input_ua(node);
+        }
     }
 }
 
@@ -620,18 +635,40 @@ c_fn! {
     }
 }
 
+/// Whether an element holds a text control value (as opposed to a button or
+/// checkbox whose `value` attribute is its label/submission value).
+fn is_text_control(el: &blitz_dom::ElementData) -> bool {
+    let tag = el.name.local.to_string();
+    match tag.as_str() {
+        "textarea" => true,
+        "input" => !matches!(
+            el.attr(local_name!("type")),
+            Some("button" | "submit" | "reset" | "checkbox" | "radio" | "file" | "image")
+        ),
+        _ => false,
+    }
+}
+
 c_fn! {
     /// Write a form control's current value into `out` (text inputs, textareas,
     /// and `value` attributes on other elements).
     blitz_node_get_value(node: Handle, out: *mut u8, cap: usize) -> i32 {
-        let value = find_in_all(|ds| {
-            let id = ds.id(node)?;
-            let n = ds.doc.get_node(id)?;
-            let el = n.data.downcast_element()?;
-            if let Some(input) = el.text_input_data() {
-                return Some(input.editor.raw_text().to_string());
+        let value = with_state(|s| {
+            let engines = &s.engines;
+            let dirty_values = &s.dirty_values;
+            for (&doc_handle, ds) in engines.values().flat_map(|e| e.docs.iter()) {
+                let Some(id) = ds.nodes.node_id(node) else { continue };
+                if let Some(dirty) = dirty_values.get(&(doc_handle, node)) {
+                    return Some(dirty.clone());
+                }
+                let Some(n) = ds.doc.get_node(id) else { continue };
+                let Some(el) = n.data.downcast_element() else { continue };
+                if let Some(input) = el.text_input_data() {
+                    return Some(input.editor.raw_text().to_string());
+                }
+                return el.attr(local_name!("value")).map(|v| v.to_string());
             }
-            el.attr(local_name!("value")).map(|v| v.to_string())
+            None
         });
         match value {
             Some(value) => write_bytes(value.as_bytes(), out, cap),
@@ -641,33 +678,41 @@ c_fn! {
 }
 
 c_fn! {
-    /// Set a form control's value, syncing both the `value` attribute and the
-    /// laid-out text editor when the node is an input/textarea.
+    /// Set a form control's current (dirty) value without changing its default
+    /// `value` attribute, so form reset restores the original default.
     blitz_node_set_value(node: Handle, value_ptr: *const u8, value_len: usize) -> () {
         let Some(value) = (unsafe { in_str(value_ptr, value_len) }) else {
             return;
         };
         with_state(|s| {
-            for engine in s.engines.values_mut() {
-                for ds in engine.docs.values_mut() {
-                    let Some(id) = ds.id(node) else { continue };
-                    let mut mutr = ds.doc.mutate();
-                    mutr.set_attribute(
-                        id,
-                        QualName::new(None, ns!(), LocalName::from("value")),
-                        value,
-                    );
-                    mutr.flush();
-                    drop(mutr);
-                    if let Some(n) = ds.doc.get_node_mut(id) {
-                        if let Some(el) = n.data.downcast_element_mut() {
-                            if let Some(input) = el.text_input_data_mut() {
-                                input.editor.set_text(value);
-                            }
+            let engines = &mut s.engines;
+            let dirty_values = &mut s.dirty_values;
+            for (&doc_handle, ds) in engines.values_mut().flat_map(|e| e.docs.iter_mut()) {
+                let Some(id) = ds.nodes.node_id(node) else { continue };
+                let info = ds.doc.get_node(id).and_then(|n| n.data.downcast_element())
+                    .map(|el| (el.text_input_data().is_some(), is_text_control(el)));
+                let Some((has_editor, is_text)) = info else { continue };
+                if has_editor {
+                    dirty_values.remove(&(doc_handle, node));
+                    if let Some(el) = ds.doc.get_node_mut(id).and_then(|n| n.data.downcast_element_mut()) {
+                        if let Some(input) = el.text_input_data_mut() {
+                            input.editor.set_text(value);
                         }
                     }
                     return;
                 }
+                if is_text {
+                    dirty_values.insert((doc_handle, node), value.to_string());
+                    return;
+                }
+                let mut mutr = ds.doc.mutate();
+                mutr.set_attribute(
+                    id,
+                    QualName::new(None, ns!(), LocalName::from("value")),
+                    value,
+                );
+                mutr.flush();
+                return;
             }
         });
     }

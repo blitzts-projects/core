@@ -434,6 +434,10 @@ bindings! {
     "Write metadata (size f64, last-modified ms f64) of selected file `b` into `c`."; blitzNodeGetFileMeta / blitz_node_get_file_meta (V(T::U32), V(T::U32), V(T::MutBytes)) -> Bool;
     "Read the bytes of selected file `b` into `c`; returns byte count or negative error."; blitzNodeReadFile / blitz_node_read_file (V(T::U32), V(T::U32), V(T::MutBytes)) -> I32;
     "Clear the selected files on a file input node."; blitzNodeClearFiles / blitz_node_clear_files (V(T::U32)) -> Void;
+    "Submit a form (including selected file entries) via the async HTTP bridge."; blitzDocumentSubmitForm / blitz_document_submit_form (V(T::U32), V(T::U32), V(T::U32)) -> U32;
+    "Serialize a form as JSON without sending the request."; blitzDocumentSerializeForm / blitz_document_serialize_form (V(T::U32), V(T::U32), V(T::U32), V(T::MutBytes)) -> I32;
+    "Reset a form's controls and file inputs."; blitzDocumentResetForm / blitz_document_reset_form (V(T::U32), V(T::U32)) -> Void;
+    "Dispatch a named cancelable/bubbling event on a node through the DOM event queue."; blitzDocumentDispatchEvent / blitz_document_dispatch_event (V(T::U32), V(T::U32), V(T::String), V(T::U32)) -> Void;
 
     "Register the retained async network-request callback for `engine` (enabled 0 clears it)."; blitzSetNetworkCallback / blitz_set_network_callback (V(T::U32), Cb(CallbackId::NetworkRequest), Ctx(CallbackId::NetworkRequest), V(T::U32)) -> Void;
     "Register the retained fetch-response delivery callback for `engine`."; blitzSetFetchResponseCallback / blitz_set_fetch_response_callback (V(T::U32), Cb(CallbackId::FetchResponse), Ctx(CallbackId::FetchResponse)) -> Void;

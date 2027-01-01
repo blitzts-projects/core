@@ -132,7 +132,7 @@ fn parse_headers(json: &str) -> HashMap<String, String> {
     headers
 }
 
-fn resolve_url(doc: Handle, url: &str) -> String {
+pub(crate) fn resolve_url(doc: Handle, url: &str) -> String {
     if url.starts_with("http://") || url.starts_with("https://") {
         return url.to_string();
     }
@@ -241,6 +241,36 @@ c_fn! {
     }
 }
 
+/// Start an async HTTP request (used by both `fetch()` and form submission).
+pub(crate) fn start_fetch(
+    doc: Handle,
+    method: String,
+    url: String,
+    headers_json: String,
+    body: Vec<u8>,
+) -> Handle {
+    let network_cb = with_state(|s| {
+        s.engines.values().find(|e| e.docs.contains_key(&doc)).and_then(|e| e.network_callback)
+    });
+    if !with_state(|s| s.engines.values().any(|e| e.docs.contains_key(&doc))) {
+        return 0;
+    }
+    let id = next_fetch_id();
+    active_requests().lock().ok().map(|mut set| set.insert((doc, id)));
+    let url = resolve_url(doc, &url);
+    if let Some(cb) = network_cb {
+        let m = method.as_bytes();
+        let u = url.as_bytes();
+        let h = headers_json.as_bytes();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            (cb.func)(doc, id, m.as_ptr(), m.len(), u.as_ptr(), u.len(), h.as_ptr(), h.len(), body.as_ptr(), body.len(), cb.ctx);
+        }));
+    } else {
+        spawn_builtin_fetch(doc, id, method, url, headers_json, body);
+    }
+    id
+}
+
 c_fn! {
     /// Start an async HTTP fetch; returns a request ID whose response is pumped via the fetch callback.
     blitz_document_fetch_start(
@@ -261,29 +291,8 @@ c_fn! {
         ) else {
             return 0;
         };
-        let engine = with_state(|s| s.engines.values().find(|e| e.docs.contains_key(&doc)).map(|e| {
-            let cb = e.network_callback;
-            (e.docs.get(&doc).map(|ds| ds.engine), cb)
-        }));
-        let Some((Some(owner), network_cb)) = engine else { return 0 };
-        let id = next_fetch_id();
-        active_requests().lock().ok().map(|mut set| set.insert((doc, id)));
-        let method = method.to_string();
-        let url = resolve_url(doc, url);
-        let headers_json = headers_json.to_string();
         let body = unsafe { out_slice(body_ptr, body_len) }.to_vec();
-        if let Some(cb) = network_cb {
-            let m = method.as_bytes();
-            let u = url.as_bytes();
-            let h = headers_json.as_bytes();
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                (cb.func)(doc, id, m.as_ptr(), m.len(), u.as_ptr(), u.len(), h.as_ptr(), h.len(), body.as_ptr(), body.len(), cb.ctx);
-            }));
-        } else {
-            spawn_builtin_fetch(doc, id, method, url, headers_json, body);
-        }
-        let _ = owner;
-        id
+        start_fetch(doc, method.to_string(), url.to_string(), headers_json.to_string(), body)
     }
 }
 

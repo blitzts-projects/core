@@ -23,7 +23,7 @@ thread_local! {
     /// native dialog. An empty vector simulates a cancelled dialog.
     static FILE_DIALOG_OVERRIDE: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
     /// In-memory file contents keyed by path (used by virtual selections).
-    static VIRTUAL_FILES: RefCell<HashMap<String, Vec<u8>>> = RefCell::new(HashMap::new());
+    pub(crate) static VIRTUAL_FILES: RefCell<HashMap<String, Vec<u8>>> = RefCell::new(HashMap::new());
 }
 
 /// Locate the document and `NodeId` owning a globally unique node handle.
@@ -129,9 +129,12 @@ fn file_data_of(state: &State, handle: Handle) -> Option<Vec<PathBuf>> {
 
 /// Store selected paths on an `<input type="file">` and mirror the first path
 /// into the `value` attribute, matching browser behaviour.
-fn apply_selected_files(doc_handle: Handle, node: Handle, paths: Vec<PathBuf>) -> u32 {
+pub(crate) fn apply_selected_files(doc_handle: Handle, node: Handle, paths: Vec<PathBuf>) -> u32 {
     let count = paths.len() as u32;
     let value = paths.first().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+    let first_name = paths.first()
+        .map(|p| p.file_name().unwrap_or_default().to_string_lossy().to_string())
+        .unwrap_or_default();
     with_state(|s| {
         let Some((_, engine, id)) = find_node(s, node) else { return };
         s.selected_files.insert((doc_handle, node), paths);
@@ -145,31 +148,42 @@ fn apply_selected_files(doc_handle: Handle, node: Handle, paths: Vec<PathBuf>) -
             mutr.set_attribute(id, QualName::new(None, ns!(), LocalName::from("value")), &value);
         }
     });
+    crate::form::update_file_input_label(node, count as usize, &first_name);
     count
 }
 
 /// Default action for a non-cancelled `click` on `<input type="file">`.
 /// Opens the file chooser and returns a `change` event to enqueue on the engine.
 pub(crate) fn file_input_change_event(event: &QueuedEvent) -> Option<QueuedEvent> {
-    let (doc_handle, _, id) = with_state(|s| find_node(s, event.target))?;
+    let (doc_handle, _, _) = with_state(|s| find_node(s, event.target))?;
     if doc_handle != event.doc {
         return None;
     }
-    let (multiple, accept) = with_state(|s| {
+    // A click may land on the UA `<button>` / `<label>` subtree; walk the chain
+    // up to the owning `<input type="file">`.
+    let (input_handle, multiple, accept) = with_state(|s| {
         let ds = s.engines.values().flat_map(|e| e.docs.iter())
-            .find(|entry| *entry.0 == doc_handle)
+            .find(|(h, _)| **h == doc_handle)
             .map(|(_, ds)| ds)?;
-        let node = ds.doc.get_node(id)?;
-        let el = node.data.downcast_element()?;
-        if el.name.local != local_name!("input") || el.attr(local_name!("type")) != Some("file") {
-            return None;
+        for &handle in &event.chain {
+            let Some(id) = ds.nodes.node_id(handle) else { continue };
+            let Some(node) = ds.doc.get_node(id) else { continue };
+            let Some(el) = node.data.downcast_element() else { continue };
+            if el.name.local == local_name!("input") && el.attr(local_name!("type")) == Some("file") {
+                return Some((
+                    handle,
+                    el.attr(local_name!("multiple")).is_some(),
+                    el.attr(local_name!("accept")).unwrap_or("").to_string(),
+                ));
+            }
         }
-        Some((el.attr(local_name!("multiple")).is_some(), el.attr(local_name!("accept")).unwrap_or("").to_string()))
+        None
     })?;
     let paths = dialog_provider().open_file_dialog(multiple, accept_filter(&accept));
-    apply_selected_files(doc_handle, event.target, paths);
+    apply_selected_files(doc_handle, input_handle, paths);
     Some(QueuedEvent {
         name: "change".to_string(),
+        target: input_handle,
         bubbles: true,
         ..event.clone()
     })

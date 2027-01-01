@@ -57,7 +57,7 @@ c_fn! {
         let handle = crate::state::next_doc_handle();
         let cfg = default_config(resource_provider(engine, handle));
         let doc = HtmlDocument::from_html(html, cfg).into_inner();
-        with_state(|s| {
+        let handle = with_state(|s| {
             s.engines
                 .get_mut(&engine)
                 .map(|e| {
@@ -65,7 +65,11 @@ c_fn! {
                     handle
                 })
                 .unwrap_or(0)
-        })
+        });
+        if handle != 0 {
+            crate::form::ensure_document_file_inputs(handle);
+        }
+        handle
     }
 }
 
@@ -78,7 +82,7 @@ c_fn! {
         let handle = crate::state::next_doc_handle();
         let cfg = default_config(resource_provider(engine, handle));
         let doc = HtmlDocument::from_xml(xml, cfg).into_inner();
-        with_state(|s| {
+        let handle = with_state(|s| {
             s.engines
                 .get_mut(&engine)
                 .map(|e| {
@@ -86,7 +90,11 @@ c_fn! {
                     handle
                 })
                 .unwrap_or(0)
-        })
+        });
+        if handle != 0 {
+            crate::form::ensure_document_file_inputs(handle);
+        }
+        handle
     }
 }
 

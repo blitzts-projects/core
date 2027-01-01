@@ -2041,6 +2041,47 @@
       "returns": "void"
     },
     {
+      "name": "blitzDocumentSubmitForm",
+      "symbol": "blitz_document_submit_form",
+      "params": [
+        "u32",
+        "u32",
+        "u32"
+      ],
+      "returns": "u32"
+    },
+    {
+      "name": "blitzDocumentSerializeForm",
+      "symbol": "blitz_document_serialize_form",
+      "params": [
+        "u32",
+        "u32",
+        "u32",
+        "mutable-bytes"
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "blitzDocumentResetForm",
+      "symbol": "blitz_document_reset_form",
+      "params": [
+        "u32",
+        "u32"
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "blitzDocumentDispatchEvent",
+      "symbol": "blitz_document_dispatch_event",
+      "params": [
+        "u32",
+        "u32",
+        "string",
+        "u32"
+      ],
+      "returns": "void"
+    },
+    {
       "name": "blitzSetNetworkCallback",
       "symbol": "blitz_set_network_callback",
       "params": [

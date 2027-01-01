@@ -69,7 +69,7 @@ with no runtime file IO.
 
 ## Linking the native library
 
-The package includes \`ffi.json\` with all C ABI bindings (201 functions) and
+The package includes \`ffi.json\` with all C ABI bindings (205 functions) and
 system libraries; \`libraries\` is intentionally empty because the Blitz native
 library is platform-specific. npm installs the matching optional dependency
 (\`${capiPkgName}@${capiVersion}\` and its darwin-arm64 / darwin-x64 / win32-x64
