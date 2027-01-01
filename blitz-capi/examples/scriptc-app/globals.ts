@@ -16,7 +16,6 @@ declare global {
   // All element subtypes are projected onto the single Blitz node type because
   // Blitz has one C ABI element handle; this keeps preflight type-only code valid
   // without introducing a second DOM tree or runtime casts.
-  type EventListener = dom.EventListener;
   type EventInit = eventsMod.EventInit;
   type CustomEventInit = eventsMod.CustomEventInit;
   type UIEventInit = eventsMod.UIEventInit;
@@ -28,11 +27,11 @@ declare global {
   type FocusEventInit = eventsMod.FocusEventInit;
   type ClipboardEventInit = eventsMod.ClipboardEventInit;
   type StorageEventInit = eventsMod.StorageEventInit;
-  // `MessageEventInit` and `Storage` are already declared by Node's
-  // `web-globals` types when a project installs `@types/node >= 22.20`;
-  // redeclaring them here causes SC0001 duplicate identifier errors.
+  // `EventListener`, `MessageEventInit`, `ErrorEventInit`, `Storage` and
+  // `FormData` are already declared by Node's `web-globals` types when a
+  // project installs `@types/node >= 22.20`; redeclaring them here causes
+  // SC0001 duplicate identifier errors.
   type CompositionEventInit = eventsMod.CompositionEventInit;
-  type ErrorEventInit = eventsMod.ErrorEventInit;
   type DragEventInit = eventsMod.DragEventInit;
   type UIEvent = dom.UIEvent;
   type CSSStyleDeclaration = dom.CSSStyleDeclaration;

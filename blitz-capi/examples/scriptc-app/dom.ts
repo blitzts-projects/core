@@ -2284,8 +2284,13 @@ export class BlitzWindow {
   // `MessagePort` has no scriptc lowering yet, so `window.MessageChannel` is
   // typed structurally to keep the slot static; ports are reached via
   // `channel.port1/2` and follow the runtime's built-in Web API.
-  readonly MessageChannel: MessageChannelConstructor =
-    MessageChannel as unknown as MessageChannelConstructor;
+  // Resolve lazily: some scriptc runtime builds expose `typeof MessageChannel`
+  // as "function" without binding the identifier, so reading it during module
+  // initialization would crash every DOM consumer (including React apps that
+  // never use MessageChannel).
+  get MessageChannel(): MessageChannelConstructor {
+    return MessageChannel as unknown as MessageChannelConstructor;
+  }
   readonly UIEvent: typeof DomUIEvent = DomUIEvent;
   readonly DragEvent: typeof DomDragEvent = DomDragEvent;
   readonly CompositionEvent: typeof DomCompositionEvent = DomCompositionEvent;
