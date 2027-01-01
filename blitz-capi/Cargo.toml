@@ -32,7 +32,10 @@ blitz-dom = { workspace = true, default-features = false, features = [
     "svg", "woff", "accessibility", "system-fonts", "custom-widget", "text-transform-icu",
 ] }
 blitz-html = { workspace = true }
-blitz-paint = { workspace = true }
+# `svg` is in blitz-paint's default features, but the workspace disables
+# defaults for all blitz-* crates; enable it explicitly so inline SVG and
+# `<img src="*.svg">` are rendered by `anyrender_svg`.
+blitz-paint = { workspace = true, features = ["svg"] }
 blitz-traits = { workspace = true }
 keyboard-types = { workspace = true }
 log = "0.4"
