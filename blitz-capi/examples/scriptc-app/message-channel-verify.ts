@@ -1,14 +1,20 @@
 /// <reference path="./blitz.d.ts" />
-//! MessageChannel / MessagePort regression for the scriptc runtime.
+//! MessageChannel / MessagePort regression for the precompiled module.
 //!
-//! scriptc already provides `MessageChannel` / `MessagePort` as runtime Web
-//! APIs, so `@blitzts/dom` must not shadow them. This verifies the built-in
-//! implementation still behaves like the browser contract (async delivery,
-//! `onmessage` + `addEventListener`, `once`, `close`) after `globals.ts` is
-//! imported, and that `window` exposes the same constructors.
+//! scriptc 0.6.1's runtime carries dynamic global constructors, but its
+//! compiler frontend emits `scr_undef_global_read("MessageChannel")` for
+//! `new MessageChannel()`. This verifies the statically compiled module
+//! implementation (async delivery, `onmessage` + `addEventListener`, `once`,
+//! `close`), that `window` exposes the same constructors, and that `globals.ts`
+//! installs them for unmodified third-party code.
 
 import "./globals.ts";
 import { init, window as blitzWindow } from "./dom.ts";
+import {
+  BlitzMessageChannel as MessageChannel,
+  BlitzMessagePort as MessagePort,
+  type MessageListener,
+} from "./message-channel.ts";
 
 function assert(cond: boolean, message: string): void {
   if (!cond) throw new Error(message);
@@ -28,17 +34,19 @@ function settle(): Promise<void> {
 assert(typeof MessageChannel === "function", "global MessageChannel");
 assert(typeof MessagePort === "function", "global MessagePort");
 assert((blitzWindow.MessageChannel as unknown) === (MessageChannel as unknown), "window.MessageChannel");
+assert((blitzWindow.MessagePort as unknown) === (MessagePort as unknown), "window.MessagePort");
 
 // 2. port1.postMessage -> peer onmessage, delivered asynchronously.
 const ch = new MessageChannel();
 let received: unknown = null;
 let receivedType = "";
 let receivedTargetOk = false;
-ch.port2.onmessage = (event: MessageEvent) => {
+const onPortMessage: MessageListener = (event) => {
   received = event.data;
   receivedType = event.type;
   receivedTargetOk = event.target === ch.port2;
 };
+ch.port2.onmessage = onPortMessage;
 ch.port1.postMessage({ a: 1 });
 assert(received === null, "postMessage must deliver asynchronously");
 await settle();
@@ -78,7 +86,8 @@ assert(closedHits === 0, "closed port must not receive messages");
 
 // 6. Both directions work (port2 -> port1).
 let back: unknown = null;
-ch.port1.onmessage = (event: MessageEvent) => { back = event.data; };
+const onReply: MessageListener = (event) => { back = event.data; };
+ch.port1.onmessage = onReply;
 ch.port2.postMessage("reply");
 await settle();
 assert(back === "reply", "reverse direction delivery");

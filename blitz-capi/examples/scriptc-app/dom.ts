@@ -41,6 +41,20 @@ import {
   fetch as domFetch,
 } from "./fetch.ts";
 import { AbortError, isAbortError } from "./abort.ts";
+import {
+  BlitzMessageChannel,
+  BlitzMessagePort,
+  type MessageChannelConstructor,
+  type MessagePortConstructor,
+} from "./message-channel.ts";
+export type {
+  MessageListener,
+  MessageListenerOptions,
+  MessagePortLike,
+  MessageChannelLike,
+  MessagePortConstructor,
+  MessageChannelConstructor,
+} from "./message-channel.ts";
 import { Blob, FormData, encodeFormData, formDataBoundary } from "./form-data.ts";
 import { DOMStringMap } from "./dataset.ts";
 import { CSS } from "./css-utils.ts";
@@ -2239,33 +2253,6 @@ let timerSeq = 0;
 const timeoutHandles = new Map<number, TimerHandle>();
 const intervalHandles = new Map<number, TimerHandle>();
 
-/** Structural view of the runtime's built-in `MessagePort` (no scriptc lowering for the lib type). */
-export interface MessagePortLike {
-  onmessage: ((event: DomMessageEvent) => void) | null;
-  onmessageerror: ((event: DomMessageEvent) => void) | null;
-  postMessage(message: unknown, transfer?: unknown): void;
-  addEventListener(
-    type: string,
-    listener: (event: BlitzEvent) => void,
-    options?: boolean | AddEventListenerOptions,
-  ): void;
-  removeEventListener(type: string, listener?: (event: BlitzEvent) => void): void;
-  start(): void;
-  close(): void;
-}
-
-export interface MessageChannelLike {
-  readonly port1: MessagePortLike;
-  readonly port2: MessagePortLike;
-}
-
-export type MessageChannelConstructor = new () => MessageChannelLike;
-
-// scriptc provides `MessageChannel` as a runtime built-in, but the generated
-// @blitzts/dom package does not declare it as a global TS binding. A local
-// ambient declaration keeps strict consumer typechecks happy while erasing to
-// the same global identifier at runtime.
-declare const MessageChannel: MessageChannelConstructor;
 
 export class BlitzWindow {
   doc: number;
@@ -2281,16 +2268,8 @@ export class BlitzWindow {
   readonly WheelEvent: typeof DomWheelEvent = DomWheelEvent;
   readonly FocusEvent: typeof DomFocusEvent = DomFocusEvent;
   readonly InputEvent: typeof DomInputEvent = DomInputEvent;
-  // `MessagePort` has no scriptc lowering yet, so `window.MessageChannel` is
-  // typed structurally to keep the slot static; ports are reached via
-  // `channel.port1/2` and follow the runtime's built-in Web API.
-  // Resolve lazily: some scriptc runtime builds expose `typeof MessageChannel`
-  // as "function" without binding the identifier, so reading it during module
-  // initialization would crash every DOM consumer (including React apps that
-  // never use MessageChannel).
-  get MessageChannel(): MessageChannelConstructor {
-    return MessageChannel as unknown as MessageChannelConstructor;
-  }
+  readonly MessageChannel: MessageChannelConstructor = BlitzMessageChannel;
+  readonly MessagePort: MessagePortConstructor = BlitzMessagePort;
   readonly UIEvent: typeof DomUIEvent = DomUIEvent;
   readonly DragEvent: typeof DomDragEvent = DomDragEvent;
   readonly CompositionEvent: typeof DomCompositionEvent = DomCompositionEvent;

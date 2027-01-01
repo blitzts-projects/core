@@ -71,7 +71,7 @@ node tools/vite-native-codemod/cli.mjs --build --backend boa --web-origin http:/
 
 `globals.js` 为 Web bundle 补齐 blitz-vibey-script 尚未原生绑定的 Web API（localStorage/matchMedia/Event 构造器/`window.dispatchEvent`/`performance`/`MessageChannel`/`Intl.Segmenter` 兜底等）；因为 `blitz-vibey-script` 的模块加载器尚未实现 `init_import_meta`，ES 模块的 `import.meta.url` 为 `undefined`，所以还额外给 `URL` 加了相对路径以 `document.baseURI` 为 base 的兜底（解决 Vite preload helper 的 `relative URL without a base`）。Boa fork 已开启 `intl_bundled` feature 提供真实 Intl。
 
-ScriptC 侧不需要这类兼容层：`MessageChannel` / `MessagePort` 是 scriptc 运行时内建的 Web API（`MessagePort` 暂无 lowering，故只通过 `channel.port1/2` 使用），`@blitzts/dom` 只把内建构造器暴露为 `window.MessageChannel`，不影子实现。`message-channel-verify.ts` 锁定其行为（异步投递、`onmessage` 与 `addEventListener`、`once`、`close`）。
+ScriptC 侧的 `MessageChannel` / `MessagePort` 走**模块化导入 + 预编译**：scriptc 0.6.1 的运行时归档里虽有动态全局构造器，但编译器前端不会 lower `MessageChannel` 标识符（`new MessageChannel()` 会生成 `scr_undef_global_read`，而 `typeof MessageChannel` 被折叠为 `"function"`），也不允许给 `globalThis.MessageChannel` 赋值。因此 `@blitzts/dom` 提供静态编译的 `message-channel.ts` 模块（导出 `MessageChannel`、`MessagePort` 及 `BlitzMessageChannel`、`BlitzMessagePort`），`window.MessageChannel` / `window.MessagePort` 指向同一实现；codemod 会在 native 入口注入具名导入，使入口源码可直接 `new MessageChannel()`。`message-channel-verify.ts` 锁定其行为（异步投递、`onmessage` 与 `addEventListener`、`once`、`close`、双向投递）。
 
 runner 还内置 **FFI 模式**：复用与 ScriptC 完全相同的 `ffi.json` + `libblitz_capi.so` 契约（201 个 `blitz_*` 函数经 libffi 动态注册为 Boa 全局函数，含回调 trampoline），直接执行普通 ESM JS——用于在不经过打包器的情况下验证 `@blitzts/dom` 源码链路：
 
