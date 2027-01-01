@@ -1876,6 +1876,23 @@ export class BlitzWindow {
   readonly AbortSignal: typeof AbortSignal = AbortSignal;
   readonly Blob: typeof Blob = Blob;
   readonly FormData: typeof FormData = FormData;
+  readonly Event: typeof DomEvent = DomEvent;
+  readonly CustomEvent: typeof DomCustomEvent = DomCustomEvent;
+  readonly ErrorEvent: typeof DomErrorEvent = DomErrorEvent;
+  readonly MouseEvent: typeof DomMouseEvent = DomMouseEvent;
+  readonly KeyboardEvent: typeof DomKeyboardEvent = DomKeyboardEvent;
+  readonly PointerEvent: typeof DomPointerEvent = DomPointerEvent;
+  readonly WheelEvent: typeof DomWheelEvent = DomWheelEvent;
+  readonly FocusEvent: typeof DomFocusEvent = DomFocusEvent;
+  readonly InputEvent: typeof DomInputEvent = DomInputEvent;
+  readonly UIEvent: typeof DomUIEvent = DomUIEvent;
+  readonly DragEvent: typeof DomDragEvent = DomDragEvent;
+  readonly CompositionEvent: typeof DomCompositionEvent = DomCompositionEvent;
+  readonly ClipboardEvent: typeof DomClipboardEvent = DomClipboardEvent;
+  readonly StorageEvent: typeof DomStorageEvent = DomStorageEvent;
+  readonly CSS: typeof CSS = CSS;
+  readonly DOMParser: typeof DOMParser = DOMParser;
+  readonly matchMedia: typeof matchMedia = matchMedia;
   readonly navigator: Navigator = navigator;
   readonly localStorage: Storage = localStorage;
   readonly sessionStorage: Storage = sessionStorage;
@@ -2524,7 +2541,59 @@ export function init(options: DocumentOptions = {}): BlitzDocument {
   window.viewportHeight = window.innerHeight;
   openWindows.push(window);
   window.focus();
+  installGlobals();
   return doc;
+}
+
+/**
+ * Bind the standard Web globals on `globalThis`. FFI manifests only export
+ * functions, so scriptc cannot inject object globals from `ffi.json`; a single
+ * entry-side call exposes `window`, `document`, `location`, `history`,
+ * `localStorage` and the DOM constructors/functions to every module (including
+ * unmodified third-party TS sources) without per-file imports.
+ */
+export function installGlobals(): void {
+  // Cast through `unknown` so `dom.ts` compiles standalone (without the
+  // `declare global` block that lives in `globals.ts`).
+  const g = globalThis as unknown as Record<string, unknown>;
+  g.window = window;
+  g.document = document;
+  g.location = window.location;
+  g.history = window.history;
+  g.localStorage = localStorage;
+  g.sessionStorage = sessionStorage;
+  g.CSS = CSS;
+  g.DOMParser = DOMParser;
+  g.DOMRect = DOMRect;
+  g.Image = Image;
+  g.IntersectionObserver = IntersectionObserver;
+  g.MouseEvent = DomMouseEvent;
+  g.MutationObserver = MutationObserver;
+  g.NodeFilter = NodeFilter;
+  g.Range = Range;
+  g.ResizeObserver = ResizeObserver;
+  g.Selection = Selection;
+  g.WheelEvent = DomWheelEvent;
+  g.KeyboardEvent = DomKeyboardEvent;
+  g.FocusEvent = DomFocusEvent;
+  g.PointerEvent = DomPointerEvent;
+  g.ClipboardEvent = DomClipboardEvent;
+  g.StorageEvent = DomStorageEvent;
+  g.ErrorEvent = DomErrorEvent;
+  g.CompositionEvent = DomCompositionEvent;
+  g.DragEvent = DomDragEvent;
+  g.InputEvent = DomInputEvent;
+  g.UIEvent = DomUIEvent;
+  g.FileReader = FileReader;
+  g.FileList = FileList;
+  g.DOMStringMap = DOMStringMap;
+  g.XMLSerializer = XMLSerializer;
+  g.NodeIterator = NodeIterator;
+  g.TreeWalker = TreeWalker;
+  g.cancelAnimationFrame = cancelAnimationFrame;
+  g.getComputedStyle = getComputedStyle;
+  g.matchMedia = matchMedia;
+  g.requestAnimationFrame = requestAnimationFrame;
 }
 
 let nativeWindowHandle = 0;
