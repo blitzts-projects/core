@@ -18,6 +18,49 @@ scriptc 编译的原生可执行文件 (main.ts)
 - **单线程模型**：C 侧 engine/state 使用 `thread_local!`，与 scriptc 单线程语义一致；跨线程访问不到 DOM 是预期行为。
 - **回调通道**：事件、日志、重绘、动画帧均使用「C 侧单一 retained callback + TS 侧 Map 分发」，长时间运行不累积闭包。
 
+## 双后端：ScriptC（默认）与 Boa（可选）
+
+工具链把执行后端做成可选项，默认 `scriptc`，可切换 `boa`：
+
+| 后端 | 执行主体 | 输入 | DOM 层 | 依赖视图 |
+|---|---|---|---|---|
+| `scriptc`（默认） | `scriptc` AOT 编译的原生二进制 | 零 JS 的原生 TS（`codemod` 生成） | `@blitzts/dom` → `libblitz_capi.a` | 需要 ScriptC 等价补丁 / pnpm patch |
+| `boa`（可选） | `blitz-boa-runner`（内嵌 `blitz-vibey-script` + Boa） | `vite build` / `rsbuild build` 产出的标准浏览器 JS bundle | Boa 绑定的 Web API → `blitz-dom` | 官方未补丁依赖 |
+
+切换方式（`vite-native-codemod` / `create-blitzts-app`）：
+
+```bash
+# 默认 scriptc 后端
+node tools/vite-native-codemod/cli.mjs --build --backend scriptc \
+  --config vite.config.ts --out-dir .native --ffi ffi.json --binary-out dist/app
+
+# Boa 后端：直接调用 vite build 打包，再由 blitz-boa-runner 无头执行
+node tools/vite-native-codemod/cli.mjs --build --backend boa \
+  --config vite.config.ts --out-dir .boa --runner ./target/release/blitz-boa-runner
+
+# create-app 脚手架
+npm create @blitzts/app@latest my-app -- --backend boa
+```
+
+`--backend boa` 会自动检测 `pnpm-workspace.yaml` 的 `patchedDependencies`；如果项目启用了 ScriptC 补丁，它会创建一个隔离工作区（源码真实复制 + 去补丁的 `pnpm-lock.yaml` / `pnpm-workspace.yaml` + 官方依赖），避免把 JS 改名 TS 的补丁带进浏览器打包器，构建结束后自动清理。
+
+无头 Boa 执行器可直接运行任意带相对资源路径的 HTML：
+
+```bash
+cargo build -p blitz-boa-runner --release
+./target/release/blitz-boa-runner --mode web .boa/index.html --dump-dom --json .boa/boa-report.json
+```
+
+它使用虚拟时间 pump 定时器与 rAF，输出节点数、文本长度、执行耗时与全部未捕获 JS 错误，`--dump-dom` 会序列化 `<body>` 子树，便于与 ScriptC 后端做行为对照。
+
+`globals.js` 为 Web bundle 补齐 blitz-vibey-script 尚未原生绑定的 Web API（localStorage/matchMedia/Event 构造器/`window.dispatchEvent`/`performance`/`Intl.Segmenter` 兜底等）；Boa fork 已开启 `intl_bundled` feature 提供真实 Intl。
+
+runner 还内置 **FFI 模式**：复用与 ScriptC 完全相同的 `ffi.json` + `libblitz_capi.so` 契约（201 个 `blitz_*` 函数经 libffi 动态注册为 Boa 全局函数，含回调 trampoline），直接执行普通 ESM JS——用于在不经过打包器的情况下验证 `@blitzts/dom` 源码链路：
+
+```bash
+./target/release/blitz-boa-runner --mode ffi --entry main.js --import-map import-map.json
+```
+
 ## 目录结构
 
 ```
@@ -26,6 +69,11 @@ blitz-capi/
   src/abi.rs               C ABI 绑定表（单一事实来源）
   src/{document,node,events,frame,state}.rs
   src/canvas/              Canvas 2D（kurbo + peniko + anyrender::recording::Scene + VelloCpuImageRenderer）
+blitz-boa-runner/
+  src/main.rs              Boa 后端无头执行器（web/FFI 双模式 + 虚拟时间 pump）
+  src/ffi.rs               libffi 动态绑定 ffi.json 的 blitz_* C ABI（含回调 trampoline）
+  src/ffi_main.rs          FFI 模式入口（ESM 模块加载 + import map）
+  globals.js               Web bundle 的 Web API 兼容 shim
   include/blitz.h          生成的 C 头文件
   examples/gen_bindings.rs 生成 blitz.h / blitz.d.ts / ffi.json
   examples/scriptc-app/    TS 层与示例
