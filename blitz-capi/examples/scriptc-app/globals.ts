@@ -8,8 +8,73 @@
 //! No code changes are required in consumers.
 import * as dom from "./dom.ts";
 import * as historyMod from "./history.ts";
+import * as eventsMod from "./events.ts";
+import * as canvasMod from "./canvas2d.ts";
 
 declare global {
+  // Standard DOM type names used by unmodified third-party TypeScript sources.
+  // All element subtypes are projected onto the single Blitz node type because
+  // Blitz has one C ABI element handle; this keeps preflight type-only code valid
+  // without introducing a second DOM tree or runtime casts.
+  type EventListener = dom.EventListener;
+  type EventInit = eventsMod.EventInit;
+  type CustomEventInit = eventsMod.CustomEventInit;
+  type UIEventInit = eventsMod.UIEventInit;
+  type MouseEventInit = eventsMod.MouseEventInit;
+  type KeyboardEventInit = eventsMod.KeyboardEventInit;
+  type WheelEventInit = eventsMod.WheelEventInit;
+  type PointerEventInit = eventsMod.PointerEventInit;
+  type InputEventInit = eventsMod.InputEventInit;
+  type FocusEventInit = eventsMod.FocusEventInit;
+  type ClipboardEventInit = eventsMod.ClipboardEventInit;
+  type StorageEventInit = eventsMod.StorageEventInit;
+  type MessageEventInit = eventsMod.MessageEventInit;
+  type CompositionEventInit = eventsMod.CompositionEventInit;
+  type ErrorEventInit = eventsMod.ErrorEventInit;
+  type DragEventInit = eventsMod.DragEventInit;
+  type UIEvent = dom.UIEvent;
+  type Storage = dom.Storage;
+  type CSSStyleDeclaration = dom.CSSStyleDeclaration;
+  type CanvasRenderingContext2D = canvasMod.CanvasRenderingContext2D;
+  type Path2D = canvasMod.Path2D;
+  type ImageData = canvasMod.ImageData;
+  type DOMMatrix = canvasMod.DOMMatrix;
+  type DOMMatrixReadOnly = canvasMod.DOMMatrix;
+  type TextMetrics = canvasMod.TextMetrics;
+  type Node = dom.BlitzNode;
+  type Element = dom.BlitzElement;
+  type HTMLElement = dom.BlitzElement;
+  type Document = dom.BlitzDocument;
+  type Window = dom.BlitzWindow;
+  type DocumentFragment = dom.BlitzDocumentFragment;
+  type Text = dom.BlitzText;
+  type Comment = dom.BlitzComment;
+  type ParentNode = dom.BlitzNode;
+  type ChildNode = dom.BlitzNode;
+  type AbstractRange = dom.Range;
+  type HTMLAnchorElement = dom.BlitzElement;
+  type HTMLButtonElement = dom.BlitzElement;
+  type HTMLCanvasElement = dom.BlitzElement;
+  type HTMLDetailsElement = dom.BlitzElement;
+  type HTMLDivElement = dom.BlitzElement;
+  type HTMLFormElement = dom.BlitzElement;
+  type HTMLIFrameElement = dom.BlitzElement;
+  type HTMLImageElement = dom.BlitzElement;
+  type HTMLInputElement = dom.BlitzElement;
+  type HTMLLIElement = dom.BlitzElement;
+  type HTMLLinkElement = dom.BlitzElement;
+  type HTMLOListElement = dom.BlitzElement;
+  type HTMLParagraphElement = dom.BlitzElement;
+  type HTMLPreElement = dom.BlitzElement;
+  type HTMLScriptElement = dom.BlitzElement;
+  type HTMLSpanElement = dom.BlitzElement;
+  type HTMLTableElement = dom.BlitzElement;
+  type HTMLTableRowElement = dom.BlitzElement;
+  type HTMLTextAreaElement = dom.BlitzElement;
+  type HTMLUListElement = dom.BlitzElement;
+  type SVGElement = dom.BlitzElement;
+  type SVGSVGElement = dom.BlitzElement;
+  type SVGFEColorMatrixElement = dom.BlitzElement;
   type DOMHighResTimeStamp = number;
   interface PerformanceMeasureOptions {
     detail?: unknown;
