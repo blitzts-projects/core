@@ -143,6 +143,78 @@
     }
     globalThis.Intl.Segmenter = JsSegmenter;
   }
+  // React's scheduler and app code create MessageChannels to dispatch tasks
+  // and acknowledge snapshots (`port1.postMessage` -> peer `onmessage`).
+  // Boa / blitz-vibey-script provide neither; implement a minimal in-process pair.
+  if (typeof globalThis.MessageChannel === "undefined") {
+    const schedule = (fn) => {
+      if (typeof queueMicrotask === "function") queueMicrotask(fn);
+      else setTimeout(fn, 0);
+    };
+    const invokeListener = (listener, port, event) => {
+      try {
+        if (typeof listener === "function") listener.call(port, event);
+        else if (listener && typeof listener.handleEvent === "function") listener.handleEvent(event);
+      } catch (e) {
+        if (typeof __blitz_send_message === "function") __blitz_send_message("message listener error: " + String(e));
+      }
+    };
+    class MessagePort {
+      constructor() {
+        this._peer = null;
+        this._listeners = new Set();
+        this.onmessage = null;
+        this.onmessageerror = null;
+        this._closed = false;
+      }
+      postMessage(message) {
+        if (this._closed || !this._peer) return;
+        let data = message;
+        try {
+          if (typeof structuredClone === "function") data = structuredClone(message);
+        } catch (_) {}
+        const target = this._peer;
+        schedule(() => {
+          if (target._closed) return;
+          const event = {
+            type: "message",
+            data,
+            target,
+            currentTarget: target,
+            ports: [],
+            preventDefault() {},
+            stopPropagation() {},
+            stopImmediatePropagation() {},
+          };
+          if (typeof target.onmessage === "function") invokeListener(target.onmessage, target, event);
+          for (const listener of [...target._listeners]) invokeListener(listener, target, event);
+        });
+      }
+      addEventListener(type, listener) {
+        if (String(type) !== "message" || !listener) return;
+        this._listeners.add(listener);
+      }
+      removeEventListener(type, listener) {
+        if (String(type) !== "message") return;
+        this._listeners.delete(listener);
+      }
+      start() {}
+      close() {
+        this._closed = true;
+        this._listeners.clear();
+        this.onmessage = null;
+      }
+    }
+    globalThis.MessagePort = MessagePort;
+    globalThis.MessageChannel = class MessageChannel {
+      constructor() {
+        this.port1 = new MessagePort();
+        this.port2 = new MessagePort();
+        this.port1._peer = this.port2;
+        this.port2._peer = this.port1;
+      }
+    };
+  }
   // Boa runtime does not provide the Web Performance API.
   if (typeof globalThis.performance === "undefined" || typeof globalThis.performance?.now !== "function") {
     const timeOrigin = Date.now();

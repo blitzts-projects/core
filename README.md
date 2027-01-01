@@ -53,7 +53,7 @@ cargo build -p blitz-boa-runner --release
 
 它使用虚拟时间 pump 定时器与 rAF，输出节点数、文本长度、执行耗时与全部未捕获 JS 错误，`--dump-dom` 会序列化 `<body>` 子树，便于与 ScriptC 后端做行为对照。
 
-`globals.js` 为 Web bundle 补齐 blitz-vibey-script 尚未原生绑定的 Web API（localStorage/matchMedia/Event 构造器/`window.dispatchEvent`/`performance`/`Intl.Segmenter` 兜底等）；Boa fork 已开启 `intl_bundled` feature 提供真实 Intl。
+`globals.js` 为 Web bundle 补齐 blitz-vibey-script 尚未原生绑定的 Web API（localStorage/matchMedia/Event 构造器/`window.dispatchEvent`/`performance`/`MessageChannel`/`Intl.Segmenter` 兜底等）；Boa fork 已开启 `intl_bundled` feature 提供真实 Intl。
 
 runner 还内置 **FFI 模式**：复用与 ScriptC 完全相同的 `ffi.json` + `libblitz_capi.so` 契约（201 个 `blitz_*` 函数经 libffi 动态注册为 Boa 全局函数，含回调 trampoline），直接执行普通 ESM JS——用于在不经过打包器的情况下验证 `@blitzts/dom` 源码链路：
 
