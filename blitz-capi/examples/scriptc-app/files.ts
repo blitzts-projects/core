@@ -1,6 +1,8 @@
 /// <reference path="./blitz.d.ts" />
 //! File selection API for `<input type="file">` over the Blitz C ABI.
 
+import { Blob } from "./blob.ts";
+
 const fileDecoder = new TextDecoder();
 const fileEncoder = new TextEncoder();
 
@@ -44,41 +46,44 @@ export function mimeFromFilename(name: string): string {
   }
 }
 
-/** A selected file; lazily reads its bytes from the C ABI on demand. */
-export class File {
+/** A selected or FormData file; lazily reads disk bytes from the C ABI on demand. */
+export class File extends Blob {
   readonly name: string;
-  readonly size: number;
   readonly lastModified: number;
-  readonly type: string;
   readonly webkitRelativePath: string = "";
   private node: number;
   private index: number;
+  private memoryBytes: Uint8Array | null;
 
-  constructor(node: number, index: number, path: string, size: number, lastModified: number) {
+  constructor(
+    node: number,
+    index: number,
+    path: string,
+    size: number,
+    lastModified: number,
+    bytes?: Uint8Array | null,
+    mime?: string,
+  ) {
+    const name = basename(path);
+    const memory = bytes === undefined || bytes === null ? null : bytes;
+    super(memory === null ? [new Uint8Array(0)] : [memory], {
+      type: mime !== undefined ? mime : mimeFromFilename(name),
+    });
     this.node = node;
     this.index = index;
-    this.name = basename(path);
+    this.name = name;
     this.size = size;
     this.lastModified = lastModified;
-    this.type = mimeFromFilename(this.name);
+    this.memoryBytes = memory;
   }
 
-  private readBytes(): Uint8Array {
+  /** @internal Synchronous byte access for FormData multipart encoding. */
+  _bytes(): Uint8Array {
+    if (this.memoryBytes !== null) return this.memoryBytes;
     const out = new Uint8Array(Math.max(4096, this.size));
     const len = blitzNodeReadFile(this.node, this.index, out);
     if (len < 0) return new Uint8Array(0);
     return out.subarray(0, len);
-  }
-
-  text(): Promise<string> {
-    return Promise.resolve(fileDecoder.decode(this.readBytes()));
-  }
-
-  arrayBuffer(): Promise<ArrayBuffer> {
-    const bytes = this.readBytes();
-    const copy = new Uint8Array(bytes.length);
-    copy.set(bytes);
-    return Promise.resolve(copy.buffer as ArrayBuffer);
   }
 }
 

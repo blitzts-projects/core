@@ -4,6 +4,7 @@
 import json
 import os
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 FORM_LOG = os.environ.get("BLITZ_FORM_LOG", "/tmp/blitz-form-requests.jsonl")
@@ -29,11 +30,26 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def _echo_json(self, payload_obj):
+        payload = json.dumps(payload_obj).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
     def do_GET(self):
         if self.path == "/hello":
             body = b"hello from http"
             self.send_response(200)
             self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path == "/slow":
+            time.sleep(1.2)
+            body = b"slow response"
+            self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -50,12 +66,12 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length)
         if self.path == "/echo":
-            payload = json.dumps({"received": body.decode("utf-8")}).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+            self._echo_json({"received": body.decode("utf-8")})
+        elif self.path == "/upload":
+            self._echo_json({
+                "contentType": self.headers.get("Content-Type", ""),
+                "body": body.decode("utf-8", errors="replace"),
+            })
         elif self.path.startswith("/form"):
             self._record_form(body)
         else:

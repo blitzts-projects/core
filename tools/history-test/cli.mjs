@@ -208,14 +208,17 @@ async function testDomIntegration() {
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "blitzts-history-test-"));
   try {
-    for (const name of ["dom.ts", "canvas2d.ts", "history.ts", "mutations.ts", "layout-hub.ts", "files.ts", "fetch.ts"]) {
+    for (const name of ["dom.ts", "canvas2d.ts", "history.ts", "mutations.ts", "layout-hub.ts", "abort.ts", "blob.ts", "files.ts", "form-data.ts", "fetch.ts"]) {
       const text = fs.readFileSync(path.join(srcDir, name), "utf8")
         .replace(/^\/\/\/ <reference path=.*\n/m, "")
         .replaceAll('"./canvas2d.ts"', '"./canvas2d.mjs"')
         .replaceAll('"./history.ts"', '"./history.mjs"')
         .replaceAll('"./mutations.ts"', '"./mutations.mjs"')
         .replaceAll('"./layout-hub.ts"', '"./layout-hub.mjs"')
+        .replaceAll('"./abort.ts"', '"./abort.mjs"')
+        .replaceAll('"./blob.ts"', '"./blob.mjs"')
         .replaceAll('"./files.ts"', '"./files.mjs"')
+        .replaceAll('"./form-data.ts"', '"./form-data.mjs"')
         .replaceAll('"./fetch.ts"', '"./fetch.mjs"');
       fs.writeFileSync(path.join(tmp, name.replace(/\.ts$/, ".mjs")), stripTypeScriptTypes(text, { mode: "strip" }));
     }

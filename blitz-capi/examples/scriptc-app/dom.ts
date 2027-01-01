@@ -42,8 +42,14 @@ import {
   setFetchContext,
   setNetworkProvider,
 } from "./fetch.ts";
+import { AbortController, AbortError, AbortSignal, isAbortError } from "./abort.ts";
+import { Blob, FormData, encodeFormData, formDataBoundary } from "./form-data.ts";
 
-export { File, FileList, Headers, Request, Response, domFetch as fetch, setNetworkProvider, setFileDialogResult, registerVirtualFile };
+export {
+  AbortController, AbortError, AbortSignal, Blob, File, FileList, FormData,
+  Headers, Request, Response, domFetch as fetch, encodeFormData, formDataBoundary,
+  isAbortError, setNetworkProvider, setFileDialogResult, registerVirtualFile,
+};
 
 /** Serialize a form's data set (including selected files) to JSON without sending it. */
 export function serializeForm(form: BlitzElement, submitter?: BlitzElement): string {
@@ -1416,6 +1422,10 @@ export class BlitzWindow {
   doc: number;
   engine: number;
   readonly performance: Performance;
+  readonly AbortController: typeof AbortController = AbortController;
+  readonly AbortSignal: typeof AbortSignal = AbortSignal;
+  readonly Blob: typeof Blob = Blob;
+  readonly FormData: typeof FormData = FormData;
   location: BlitzLocation;
   history: BlitzHistory;
   document: BlitzDocument;
@@ -1523,7 +1533,8 @@ export class BlitzWindow {
     init?: {
       method?: string;
       headers?: Headers | [string, string][] | Record<string, string>;
-      body?: string | Uint8Array | null;
+      body?: string | Uint8Array | Blob | FormData | null;
+      signal?: AbortSignal | null;
     },
   ): Promise<Response> {
     return domFetch(input, init);

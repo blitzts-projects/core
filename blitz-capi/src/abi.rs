@@ -437,6 +437,7 @@ bindings! {
     "Submit a form (including selected file entries) via the async HTTP bridge."; blitzDocumentSubmitForm / blitz_document_submit_form (V(T::U32), V(T::U32), V(T::U32)) -> U32;
     "Serialize a form as JSON without sending the request."; blitzDocumentSerializeForm / blitz_document_serialize_form (V(T::U32), V(T::U32), V(T::U32), V(T::MutBytes)) -> I32;
     "Reset a form's controls and file inputs."; blitzDocumentResetForm / blitz_document_reset_form (V(T::U32), V(T::U32)) -> Void;
+    "Export a form's data set as JSON entries (file bytes hex-encoded)."; blitzDocumentFormEntries / blitz_document_form_entries (V(T::U32), V(T::U32), V(T::U32), V(T::MutBytes)) -> I32;
     "Dispatch a named cancelable/bubbling event on a node through the DOM event queue."; blitzDocumentDispatchEvent / blitz_document_dispatch_event (V(T::U32), V(T::U32), V(T::String), V(T::U32)) -> Void;
 
     "Register the retained async network-request callback for `engine` (enabled 0 clears it)."; blitzSetNetworkCallback / blitz_set_network_callback (V(T::U32), Cb(CallbackId::NetworkRequest), Ctx(CallbackId::NetworkRequest), V(T::U32)) -> Void;

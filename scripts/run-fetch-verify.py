@@ -38,7 +38,7 @@ def main():
                 time.sleep(0.05)
         else:
             raise RuntimeError("local fetch test server did not start")
-        for case in ["p2-fetch-verify", "p2-form-verify"]:
+        for case in ["p2-fetch-verify", "p2-form-verify", "p2-fetch-abort-formdata-verify"]:
             binary = out / case
             subprocess.run([sc, "build", f"{case}.ts", "--ffi", "ffi.json", "-o", str(binary)], cwd=APP, check=True)
             subprocess.run([str(binary)], check=True)

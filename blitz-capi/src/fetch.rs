@@ -55,14 +55,38 @@ fn active_requests() -> &'static Mutex<HashSet<(Handle, Handle)>> {
     ACTIVE.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
+/// Requests whose Promise has already been rejected by `AbortController.abort()`.
+/// Any late completion from the background thread or host provider is dropped.
+fn aborted_requests() -> &'static Mutex<HashSet<(Handle, Handle)>> {
+    static ABORTED: OnceLock<Mutex<HashSet<(Handle, Handle)>>> = OnceLock::new();
+    ABORTED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
 fn next_fetch_id() -> Handle {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     NEXT.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1)
 }
 
 fn enqueue(completion: FetchCompletion) {
+    if aborted_requests().lock().ok().is_some_and(|set| set.contains(&(completion.doc, completion.id))) {
+        return;
+    }
     if let Ok(mut queue) = completions().lock() {
         queue.push_back(completion);
+    }
+}
+
+/// Deliver the synthetic error completion for an explicit abort; bypasses the
+/// aborted-request filter so direct C ABI callers still receive the callback.
+fn enqueue_abort(doc: Handle, id: Handle) {
+    if let Ok(mut queue) = completions().lock() {
+        queue.push_back(FetchCompletion {
+            doc,
+            id,
+            status: 0,
+            headers_json: String::new(),
+            body: b"Aborted".to_vec(),
+        });
     }
 }
 
@@ -204,6 +228,7 @@ fn spawn_builtin_fetch(doc: Handle, id: Handle, method: String, url: String, hea
             Err(err) => FetchCompletion { doc, id, status: 0, headers_json: String::new(), body: err.to_string().into_bytes() },
         };
         active_requests().lock().ok().map(|mut set| set.remove(&(doc, id)));
+        aborted_requests().lock().ok().map(|mut set| set.remove(&(doc, id)));
         enqueue(completion);
     });
 }
@@ -257,6 +282,7 @@ pub(crate) fn start_fetch(
     }
     let id = next_fetch_id();
     active_requests().lock().ok().map(|mut set| set.insert((doc, id)));
+    aborted_requests().lock().ok().map(|mut set| set.remove(&(doc, id)));
     let url = resolve_url(doc, &url);
     if let Some(cb) = network_cb {
         let m = method.as_bytes();
@@ -297,17 +323,12 @@ c_fn! {
 }
 
 c_fn! {
-    /// Abort an in-flight fetch request.
+    /// Abort an in-flight fetch request and suppress late completions.
     blitz_document_fetch_abort(doc: Handle, id: Handle) -> () {
+        aborted_requests().lock().ok().map(|mut set| set.insert((doc, id)));
         let removed = active_requests().lock().ok().is_some_and(|mut set| set.remove(&(doc, id)));
         if removed {
-            enqueue(FetchCompletion {
-                doc,
-                id,
-                status: 0,
-                headers_json: String::new(),
-                body: b"Aborted".to_vec(),
-            });
+            enqueue_abort(doc, id);
         }
     }
 }

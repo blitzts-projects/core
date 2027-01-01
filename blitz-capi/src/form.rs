@@ -440,6 +440,45 @@ pub(crate) fn serialize_form_json(doc_handle: Handle, form: Handle, submitter: H
     }).to_string())
 }
 
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0xf) as usize] as char);
+    }
+    out
+}
+
+/// Export a form's data set as a JSON array of entries for `new FormData(form)`.
+/// File bytes are hex-encoded so no extra C ABI buffer protocol is needed.
+pub(crate) fn form_entries_json(doc_handle: Handle, form: Handle, submitter: Handle) -> Option<String> {
+    let entries = with_state(|s| {
+        let (_, _, form_id) = find_node(s, form).filter(|(h, _, _)| *h == doc_handle)?;
+        let sub_id = if submitter != 0 {
+            find_node(s, submitter).filter(|(h, _, _)| *h == doc_handle).map(|(_, _, id)| id)
+        } else { None };
+        let _ = s.engines.values().flat_map(|e| e.docs.iter())
+            .find(|(h, _)| **h == doc_handle)?;
+        Some(construct_entries(s, doc_handle, form_id, sub_id))
+    })?;
+    let items: Vec<serde_json::Value> = entries.into_iter().map(|entry| match entry.value {
+        FormValue::Text(value) => serde_json::json!({
+            "name": entry.name,
+            "kind": "text",
+            "value": value,
+        }),
+        FormValue::File { filename, content_type, bytes } => serde_json::json!({
+            "name": entry.name,
+            "kind": "file",
+            "filename": filename,
+            "type": content_type,
+            "bytes": hex_encode(&bytes),
+        }),
+    }).collect();
+    Some(serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string()))
+}
+
 /// Submit a form through the async HTTP bridge; returns the request id (0 = no submission).
 pub(crate) fn submit_form(doc_handle: Handle, form: Handle, submitter: Handle) -> Handle {
     let serialized = with_state(|s| {
@@ -604,6 +643,22 @@ c_fn! {
     /// Reset a form's controls and file inputs.
     blitz_document_reset_form(doc: Handle, form: Handle) -> () {
         reset_form(doc, form);
+    }
+}
+
+c_fn! {
+    /// Export a form's data set as JSON entries (file bytes hex-encoded).
+    blitz_document_form_entries(
+        doc: Handle,
+        form: Handle,
+        submitter: Handle,
+        out: *mut u8,
+        cap: usize,
+    ) -> i32 {
+        let Some(json) = form_entries_json(doc, form, submitter) else {
+            return ERR_NOT_FOUND;
+        };
+        write_bytes(json.as_bytes(), out, cap)
     }
 }
 

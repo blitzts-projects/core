@@ -7,6 +7,9 @@
 //! inside the JS layer: the C ABI uses `reqwest` by default, or delegates to a
 //! host-provided `setNetworkProvider` callback.
 
+import { AbortError, AbortSignal } from "./abort.ts";
+import { Blob, FormData, encodeFormData, formDataBoundary } from "./form-data.ts";
+
 const fetchDecoder = new TextDecoder();
 const fetchEncoder = new TextEncoder();
 
@@ -87,12 +90,29 @@ export class Headers {
   }
 }
 
-export type BodyInit = string | Uint8Array;
+export type BodyInit = string | Uint8Array | Blob | FormData;
 
 export interface RequestInit {
   method?: string;
   headers?: HeadersInit;
   body?: BodyInit | null;
+  signal?: AbortSignal | null;
+}
+
+interface EncodedBody {
+  bytes: Uint8Array;
+  contentType: string;
+}
+
+function encodeBody(body: BodyInit | null | undefined): EncodedBody {
+  if (body === undefined || body === null) return { bytes: new Uint8Array(0), contentType: "" };
+  if (typeof body === "string") return { bytes: fetchEncoder.encode(body), contentType: "text/plain;charset=UTF-8" };
+  if (body instanceof Uint8Array) return { bytes: body, contentType: "" };
+  if (body instanceof FormData) {
+    const boundary = formDataBoundary();
+    return { bytes: encodeFormData(body, boundary), contentType: "multipart/form-data; boundary=" + boundary };
+  }
+  return { bytes: body._bytes(), contentType: body.type === "" ? "" : body.type };
 }
 
 export class Request {
@@ -100,26 +120,33 @@ export class Request {
   readonly method: string;
   readonly headers: Headers;
   readonly body: Uint8Array;
+  readonly contentType: string;
+  readonly signal: AbortSignal | null;
 
   constructor(input: string | Request, init?: RequestInit) {
     if (typeof input === "string") {
       this.url = input;
       this.method = init !== undefined && init.method !== undefined ? init.method.toUpperCase() : "GET";
       this.headers = new Headers(init !== undefined ? init.headers : null);
-      this.body = encodeBody(init !== undefined ? init.body : null);
+      const encoded = encodeBody(init !== undefined ? init.body : null);
+      this.body = encoded.bytes;
+      this.contentType = encoded.contentType;
+      this.signal = init !== undefined && init.signal !== undefined ? init.signal : null;
     } else {
       this.url = input.url;
       this.method = init !== undefined && init.method !== undefined ? init.method.toUpperCase() : input.method;
       this.headers = new Headers(init !== undefined && init.headers !== undefined ? init.headers : input.headers);
-      this.body = init !== undefined && init.body !== undefined ? encodeBody(init.body) : input.body;
+      if (init !== undefined && init.body !== undefined && init.body !== null) {
+        const encoded = encodeBody(init.body);
+        this.body = encoded.bytes;
+        this.contentType = encoded.contentType;
+      } else {
+        this.body = input.body;
+        this.contentType = input.contentType;
+      }
+      this.signal = init !== undefined && init.signal !== undefined ? init.signal : input.signal;
     }
   }
-}
-
-function encodeBody(body: BodyInit | null | undefined): Uint8Array {
-  if (body === undefined || body === null) return new Uint8Array(0);
-  if (typeof body === "string") return fetchEncoder.encode(body);
-  return body;
 }
 
 function statusTextFor(status: number): string {
@@ -182,6 +209,13 @@ export class Response {
 interface PendingFetch {
   resolve: (response: Response) => void;
   reject: (error: Error) => void;
+  signal: AbortSignal | null;
+  onAbort: (() => void) | null;
+}
+
+function abortError(reason: unknown): Error {
+  if (reason instanceof Error) return reason;
+  return new AbortError(typeof reason === "string" ? reason : "The operation was aborted.");
 }
 
 export type NetworkProvider = (
@@ -222,6 +256,9 @@ function ensureFetchCallback(targetEngine: number): void {
     const pending = map === undefined ? undefined : map.get(id);
     if (pending === undefined) return;
     map?.delete(id);
+    if (pending.signal !== null && pending.onAbort !== null) {
+      pending.signal.removeEventListener("abort", pending.onAbort);
+    }
     if (status === 0) {
       pending.reject(new Error(fetchDecoder.decode(body)));
       return;
@@ -260,6 +297,12 @@ export function setNetworkProvider(provider: NetworkProvider | null): void {
 /** Start an async HTTP request via the engine's network bridge. */
 export function fetch(input: string | Request, init?: RequestInit): Promise<Response> {
   const request = new Request(input, init);
+  if (request.signal !== null && request.signal.aborted) {
+    return Promise.reject(abortError(request.signal.reason));
+  }
+  if (request.contentType !== "" && !request.headers.has("content-type")) {
+    request.headers.set("Content-Type", request.contentType);
+  }
   const targetEngine = currentEngine;
   const doc = currentDoc;
   ensureFetchCallback(targetEngine);
@@ -275,6 +318,18 @@ export function fetch(input: string | Request, init?: RequestInit): Promise<Resp
       reject(new Error("fetch failed to start: " + request.url));
       return;
     }
-    pendingMap(targetEngine).set(id, { resolve, reject });
+    const signal = request.signal;
+    let onAbort: (() => void) | null = null;
+    if (signal !== null) {
+      onAbort = () => {
+        const map = pendingByEngine.get(targetEngine);
+        if (map === undefined || !map.has(id)) return;
+        map.delete(id);
+        blitzDocumentFetchAbort(doc, id);
+        reject(abortError(signal.reason));
+      };
+      signal.addEventListener("abort", onAbort);
+    }
+    pendingMap(targetEngine).set(id, { resolve, reject, signal, onAbort });
   });
 }

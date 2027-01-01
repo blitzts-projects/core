@@ -2071,6 +2071,17 @@
       "returns": "void"
     },
     {
+      "name": "blitzDocumentFormEntries",
+      "symbol": "blitz_document_form_entries",
+      "params": [
+        "u32",
+        "u32",
+        "u32",
+        "mutable-bytes"
+      ],
+      "returns": "i32"
+    },
+    {
       "name": "blitzDocumentDispatchEvent",
       "symbol": "blitz_document_dispatch_event",
       "params": [

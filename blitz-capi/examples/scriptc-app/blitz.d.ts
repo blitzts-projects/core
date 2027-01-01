@@ -413,6 +413,8 @@ declare function blitzDocumentSubmitForm(a: number, b: number, c: number): numbe
 declare function blitzDocumentSerializeForm(a: number, b: number, c: number, d: Uint8Array): number;
 /** Reset a form's controls and file inputs. */
 declare function blitzDocumentResetForm(a: number, b: number): void;
+/** Export a form's data set as JSON entries (file bytes hex-encoded). */
+declare function blitzDocumentFormEntries(a: number, b: number, c: number, d: Uint8Array): number;
 /** Dispatch a named cancelable/bubbling event on a node through the DOM event queue. */
 declare function blitzDocumentDispatchEvent(a: number, b: number, c: string, d: number): void;
 /** Register the retained async network-request callback for `engine` (enabled 0 clears it). */
