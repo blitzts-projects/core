@@ -2343,7 +2343,8 @@ export class BlitzWindow {
     const wrapped = new BlitzEvent(event.type, null, null, 0, 0, 0, 0);
     wrapped.bubbles = event.bubbles;
     wrapped.cancelable = event.cancelable;
-    wrapped.composed = event.composed;
+    const webEvent = event as unknown as { readonly composed?: boolean };
+    if (webEvent.composed === true) wrapped.composed = true;
     wrapped.isTrusted = event.isTrusted;
     if (event instanceof CustomEvent) wrapped.detail = event.detail;
     const ok = this.dispatchEvent(wrapped);
