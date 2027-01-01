@@ -61,6 +61,8 @@ export class BlitzEvent {
   /** Populated for `hashchange` events. */
   oldURL: string = "";
   newURL: string = "";
+  /** Tail of the propagation path (document, window) appended by the DOM layer. */
+  pathSuffix: EventTargetNode[] = [];
   /** Web-standard event fields used by CustomEvent / MessageEvent / ErrorEvent / etc. */
   code: string = "";
   location: number = 0;
@@ -114,6 +116,19 @@ export class BlitzEvent {
   stopImmediatePropagation(): void {
     this.immediateStopped = true;
     this.propagationStopped = true;
+  }
+  /** DOM-standard propagation path: target → ancestors → document → window. */
+  composedPath(): EventTargetNode[] {
+    const path: EventTargetNode[] = [];
+    let cur: EventTargetNode | null = this.target;
+    while (cur !== null) {
+      path.push(cur);
+      const node = cur as unknown as { readonly parentNode?: EventTargetNode | null };
+      const next = node.parentNode;
+      cur = next === undefined || next === null ? null : next;
+    }
+    for (let i = 0; i < this.pathSuffix.length; i++) path.push(this.pathSuffix[i]);
+    return path;
   }
   /** Flags returned to the C event dispatcher. */
   dispatchFlags(): number {

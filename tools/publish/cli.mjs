@@ -21,7 +21,7 @@ import { npmPublish, normalizeScope, parsePublishArgs } from "./npm-utils.mjs";
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const SRC = path.join(ROOT, "blitz-capi/examples/scriptc-app");
 const OUT = path.join(ROOT, "dist/npm/dom");
-const SOURCE_FILES = ["dom.ts", "globals.ts", "shadow-dom.ts", "canvas2d.ts", "history.ts", "mutations.ts", "layout-hub.ts", "observers.ts", "abort.ts", "blob.ts", "files.ts", "form-data.ts", "fetch.ts", "dataset.ts", "event-base.ts", "events.ts", "storage.ts", "navigator.ts", "css-utils.ts", "file-reader.ts"];
+const SOURCE_FILES = ["dom.ts", "globals.ts", "shadow-dom.ts", "selector.ts", "canvas2d.ts", "history.ts", "mutations.ts", "layout-hub.ts", "observers.ts", "abort.ts", "blob.ts", "files.ts", "form-data.ts", "fetch.ts", "dataset.ts", "event-base.ts", "events.ts", "storage.ts", "navigator.ts", "css-utils.ts", "file-reader.ts"];
 const REFERENCE_LINE = '/// <reference path="./blitz.d.ts" />\n';
 const IMPORT_RE = /(\bfrom\s*|\bimport\s*|\bimport\s*\()(["'])([^"']+)\2/g;
 const CAPI_PLATFORMS = ["linux-x64", "darwin-arm64", "darwin-x64", "win32-x64"];
