@@ -191,7 +191,10 @@ function main() {
   fs.rmSync(OUT, { recursive: true, force: true });
   fs.mkdirSync(OUT, { recursive: true });
   for (const name of SOURCE_FILES) {
-    const text = fs.readFileSync(path.join(SRC, name), "utf8").replaceAll(REFERENCE_LINE, "");
+    let text = fs.readFileSync(path.join(SRC, name), "utf8").replaceAll(REFERENCE_LINE, "");
+    // The published package has no blitz.d.ts; bind the generated ABI globals
+    // in globals.ts as well so consumers can import @blitzts/dom/globals alone.
+    if (name === "globals.ts") text = 'import "./blitz-abi.ts";\n' + text;
     fs.writeFileSync(path.join(OUT, name), text);
   }
   fs.writeFileSync(path.join(OUT, "blitz-abi.ts"), makeAbiTs());

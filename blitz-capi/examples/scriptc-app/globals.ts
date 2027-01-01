@@ -6,7 +6,6 @@
 //! first statement of the native entry to expose standard Web globals on
 //! `globalThis` for every module, including unmodified third-party TS sources.
 //! No code changes are required in consumers.
-import "./blitz-abi.ts";
 import * as dom from "./dom.ts";
 import * as historyMod from "./history.ts";
 
@@ -51,8 +50,6 @@ declare global {
   var UIEvent: typeof dom.UIEvent;
   var FileReader: typeof dom.FileReader;
   var FileList: typeof dom.FileList;
-  var FormData: typeof dom.FormData;
-  type FormData = dom.FormData;
   var DOMStringMap: typeof dom.DOMStringMap;
   var XMLSerializer: typeof dom.XMLSerializer;
   var NodeIterator: typeof dom.NodeIterator;
@@ -98,7 +95,6 @@ globalThis.InputEvent = dom.InputEvent;
 globalThis.UIEvent = dom.UIEvent;
 globalThis.FileReader = dom.FileReader;
 globalThis.FileList = dom.FileList;
-globalThis.FormData = dom.FormData;
 globalThis.DOMStringMap = dom.DOMStringMap;
 globalThis.XMLSerializer = dom.XMLSerializer;
 globalThis.NodeIterator = dom.NodeIterator;
