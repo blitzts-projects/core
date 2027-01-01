@@ -49,7 +49,9 @@ assert(cssHit !== null && getComputedStyle(cssHit).backgroundColor.indexOf("255"
 console.log("selectors: OK");
 
 // 2. Host-provided Web globals must exist at runtime; DOM layer must not shadow them.
-// `FormData` is exposed on `window` because scriptc forbids assigning it on globalThis [SC2020].
+// `FormData` is a Node global that ScriptC native code cannot construct or
+// access [SC2020], so the DOM implementation stays on `window.FormData` and
+// bare references must be imported from `@blitzts/dom`.
 assert(typeof Event === "function" && typeof CustomEvent === "function", "Event / CustomEvent globals");
 assert(typeof window.FormData === "function" && typeof AbortController === "function", "FormData / AbortController globals");
 assert(typeof URLSearchParams === "function" && typeof fetch === "function", "URLSearchParams / fetch globals");
