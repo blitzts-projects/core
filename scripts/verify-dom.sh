@@ -8,7 +8,7 @@ SC="${SCRIPTC_BIN:-/root/.nvm/versions/node/v24.24.0/bin/scriptc}"
 OUT="${VERIFY_OUT:-/tmp/blitzts-dom-verify}"
 mkdir -p "$OUT"
 
-DEFAULT=(main p0-verify p0-resource-verify p0-observers-verify p1-verify window-open-demo p2-file-verify p2-fetch-verify p3-openidea-p0-verify p3-openidea-p1-verify p3-openidea-boot-verify p3-svg-verify custom-elements-verify)
+DEFAULT=(main p0-verify p0-resource-verify p0-observers-verify p1-verify window-open-demo p2-file-verify p2-fetch-verify p3-openidea-p0-verify p3-openidea-p1-verify p3-openidea-boot-verify p3-svg-verify custom-elements-verify shadow-dom-verify)
 CASES=("$@")
 if [ ${#CASES[@]} -eq 0 ]; then
   CASES=("${DEFAULT[@]}")

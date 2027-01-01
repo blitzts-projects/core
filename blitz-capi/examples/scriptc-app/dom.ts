@@ -62,9 +62,16 @@ import { Storage, localStorage, sessionStorage } from "./storage.ts";
 import {
   IntersectionObserver, MutationObserver, ResizeObserver, matchMedia,
 } from "./observers.ts";
+import {
+  BlitzShadowRoot,
+  HOST_ATTR,
+  scopeGlobalStyles,
+  type ShadowRootInit,
+} from "./shadow-dom.ts";
 
 export {
   BlitzElement as HTMLElement,
+  BlitzShadowRoot as ShadowRoot,
   CSS, FileReader, IntersectionObserver, MutationObserver, ResizeObserver, URLSearchParams,
   matchMedia, navigator,
   DomClipboardEvent as ClipboardEvent, DomCompositionEvent as CompositionEvent,
@@ -965,6 +972,7 @@ export class BlitzElement extends BlitzNode {
   private datasetMap: DOMStringMap | null = null;
   private ctx2d: CanvasRenderingContext2D | null = null;
   private canvasHandle: number = 0;
+  private shadowRootRef: BlitzShadowRoot | null = null;
   constructor(handle: number = 0, doc: number = 0) {
     super(handle, doc);
     this.style = new CSSStyleDeclaration(handle, doc);
@@ -977,12 +985,30 @@ export class BlitzElement extends BlitzNode {
     this.datasetMap = null;
     this.ctx2d = null;
     this.canvasHandle = 0;
+    this.shadowRootRef = null;
   }
   /** Custom Elements v1 lifecycle hooks (overridden by user subclasses). */
   connectedCallback(): void {}
   disconnectedCallback(): void {}
   adoptedCallback(): void {}
   attributeChangedCallback(_name: string, _oldValue: string | null, _newValue: string | null): void {}
+
+  /** ShadyCSS-style Shadow DOM attachment (Light DOM tree + scoped stylesheet). */
+  attachShadow(init: ShadowRootInit): BlitzShadowRoot {
+    if (this.shadowRootRef !== null) throw new Error("NotSupportedError: shadow root already attached");
+    const mode = init !== undefined && init.mode === "closed" ? "closed" : "open";
+    const tag = this.tagName.toLowerCase();
+    const scope = "bz-" + tag.replace(/[^a-z0-9_-]/g, "-");
+    if (this.getAttribute(HOST_ATTR) !== scope) this.setAttribute(HOST_ATTR, scope);
+    const root = new BlitzShadowRoot(this, mode, scope, (css: string) => {
+      injectShadowStylesheet(scope, css);
+    });
+    this.shadowRootRef = root;
+    return root;
+  }
+  get shadowRoot(): BlitzShadowRoot | null {
+    return this.shadowRootRef !== null && this.shadowRootRef.mode === "open" ? this.shadowRootRef : null;
+  }
 
   get dataset(): DOMStringMap {
     if (this.datasetMap === null) this.datasetMap = new DOMStringMap(
@@ -2328,6 +2354,19 @@ function escapeStyleClose(css: string): string {
 }
 
 /** Inject `css` as an author `<style>` so Stylo handles selectors, pseudo-classes and specificity. */
+const injectedShadowScopes = new Set<string>();
+
+/** Inject one scoped stylesheet per component tag into the live document. */
+function injectShadowStylesheet(scope: string, css: string): void {
+  if (injectedShadowScopes.has(scope) || css.trim().length === 0) return;
+  const head = document.querySelector("head");
+  if (head === null) return;
+  injectedShadowScopes.add(scope);
+  const style = document.createElement("style");
+  style.textContent = css;
+  head.appendChild(style);
+}
+
 function withStylesheet(html: string, css: string): string {
   if (css.length === 0) return html;
   const style = "<style>" + escapeStyleClose(css) + "</style>";
@@ -2648,7 +2687,7 @@ export function createDocument(options: DocumentOptions = {}): BlitzDocument {
   const eng = options.engine !== undefined ? options.engine : blitzEngineCreate();
   const html = withStylesheet(
     options.html !== undefined ? options.html : DEFAULT_HTML,
-    options.css !== undefined ? options.css : "",
+    scopeGlobalStyles(options.css !== undefined ? options.css : ""),
   );
   ensureResourceCallback(eng);
   const handle = blitzDocumentFromHtml(eng, html);
@@ -2705,6 +2744,7 @@ export function init(options: DocumentOptions = {}): BlitzDocument {
     clearHistoryStates();
     frameCallbacks.clear();
     frameCallbackEngines.clear();
+    injectedShadowScopes.clear();
   }
   windowTitleOverride = options.title !== undefined ? options.title : "";
   windowIconOverride = options.icon !== undefined ? options.icon : "";

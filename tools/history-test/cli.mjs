@@ -208,10 +208,11 @@ async function testDomIntegration() {
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "blitzts-history-test-"));
   try {
-    for (const name of ["dom.ts", "canvas2d.ts", "history.ts", "mutations.ts", "layout-hub.ts", "observers.ts", "abort.ts", "blob.ts", "files.ts", "form-data.ts", "fetch.ts", "dataset.ts", "event-base.ts", "events.ts", "storage.ts", "navigator.ts", "css-utils.ts", "file-reader.ts"]) {
+    for (const name of ["dom.ts", "shadow-dom.ts", "canvas2d.ts", "history.ts", "mutations.ts", "layout-hub.ts", "observers.ts", "abort.ts", "blob.ts", "files.ts", "form-data.ts", "fetch.ts", "dataset.ts", "event-base.ts", "events.ts", "storage.ts", "navigator.ts", "css-utils.ts", "file-reader.ts"]) {
       const text = fs.readFileSync(path.join(srcDir, name), "utf8")
         .replace(/^\/\/\/ <reference path=.*\n/m, "")
         .replaceAll('"./dom.ts"', '"./dom.mjs"')
+        .replaceAll('"./shadow-dom.ts"', '"./shadow-dom.mjs"')
         .replaceAll('"./canvas2d.ts"', '"./canvas2d.mjs"')
         .replaceAll('"./history.ts"', '"./history.mjs"')
         .replaceAll('"./mutations.ts"', '"./mutations.mjs"')
