@@ -26,6 +26,8 @@ pub enum CallbackId {
     AnimationFrame,
     Resource,
     Layout,
+    NetworkRequest,
+    FetchResponse,
 }
 
 impl CallbackId {
@@ -38,6 +40,8 @@ impl CallbackId {
             Self::AnimationFrame => "animation_frame",
             Self::Resource => "resource",
             Self::Layout => "layout",
+            Self::NetworkRequest => "network_request",
+            Self::FetchResponse => "fetch_response",
         }
     }
 
@@ -50,6 +54,8 @@ impl CallbackId {
             Self::AnimationFrame => "blitz_animation_frame_callback",
             Self::Resource => "blitz_resource_callback",
             Self::Layout => "blitz_layout_callback",
+            Self::NetworkRequest => "blitz_network_request_callback",
+            Self::FetchResponse => "blitz_fetch_response_callback",
         }
     }
 
@@ -85,6 +91,21 @@ impl CallbackId {
             Self::AnimationFrame => &[AbiType::U32, AbiType::F64],
             Self::Resource => &[AbiType::String, AbiType::U32],
             Self::Layout => &[AbiType::U32, AbiType::U32],
+            Self::NetworkRequest => &[
+                AbiType::U32,
+                AbiType::U32,
+                AbiType::String,
+                AbiType::String,
+                AbiType::String,
+                AbiType::Bytes,
+            ],
+            Self::FetchResponse => &[
+                AbiType::U32,
+                AbiType::U32,
+                AbiType::U32,
+                AbiType::String,
+                AbiType::Bytes,
+            ],
         }
     }
 
@@ -123,6 +144,8 @@ pub enum AbiType {
     String,
     /// `uint8_t *out, size_t cap` — caller-owned writable buffer.
     MutBytes,
+    /// `const uint8_t *ptr, size_t len` — raw byte span (read-only).
+    Bytes,
 }
 
 impl AbiType {
@@ -136,6 +159,7 @@ impl AbiType {
             Self::F64 => "f64",
             Self::String => "string",
             Self::MutBytes => "mutable-bytes",
+            Self::Bytes => "bytes",
         }
     }
 
@@ -147,7 +171,7 @@ impl AbiType {
             Self::I32 => "int32_t",
             Self::F32 => "float",
             Self::F64 => "double",
-            Self::String => "const uint8_t *",
+            Self::String | Self::Bytes => "const uint8_t *",
             Self::MutBytes => "uint8_t *",
         }
     }
@@ -158,18 +182,18 @@ impl AbiType {
             Self::Bool => "boolean",
             Self::U32 | Self::I32 | Self::F32 | Self::F64 => "number",
             Self::String => "string",
-            Self::MutBytes => "Uint8Array",
+            Self::MutBytes | Self::Bytes => "Uint8Array",
         }
     }
 
     /// C parameter fragment(s) for an argument named `name`.
     ///
-    /// `string` and `mutable-bytes` each expand to a pointer/length pair on
-    /// the C side while remaining a single argument in TypeScript and in the
-    /// scriptc manifest.
+    /// `string`, `bytes` and `mutable-bytes` each expand to a pointer/length
+    /// pair on the C side while remaining a single argument in TypeScript and
+    /// in the scriptc manifest.
     pub fn c_params(self, name: &str) -> String {
         match self {
-            Self::String => format!("const uint8_t *{name}_ptr, size_t {name}_len"),
+            Self::String | Self::Bytes => format!("const uint8_t *{name}_ptr, size_t {name}_len"),
             Self::MutBytes => format!("uint8_t *{name}_ptr, size_t {name}_len"),
             _ => format!("{} {name}", self.c_type()),
         }
@@ -398,6 +422,23 @@ bindings! {
     "Clip to a Path2D."; blitzCanvasClipPath / blitz_canvas_clip_path (V(T::U32), V(T::U32), V(T::U32)) -> Void;
     "Test whether (x, y) is inside a Path2D."; blitzCanvasIsPointInPath2D / blitz_canvas_is_point_in_path2d (V(T::U32), V(T::U32), V(T::F64), V(T::F64), V(T::U32)) -> Bool;
     "Test whether (x, y) is inside the stroked outline of a Path2D."; blitzCanvasIsPointInStroke2D / blitz_canvas_is_point_in_stroke2d (V(T::U32), V(T::U32), V(T::F64), V(T::F64)) -> Bool;
+
+    "Override file dialog results with a JSON array of paths (empty string restores the native dialog)."; blitzSetFileDialogResult / blitz_set_file_dialog_result (V(T::String)) -> Void;
+    "Register in-memory bytes for a virtual selected file path."; blitzRegisterVirtualFile / blitz_register_virtual_file (V(T::String), V(T::MutBytes)) -> Void;
+    "Open the native file picker for a file input node; returns the number of chosen files."; blitzNodeOpenFileDialog / blitz_node_open_file_dialog (V(T::U32), V(T::U32), V(T::String)) -> U32;
+    "Return the number of files selected on a file input node."; blitzNodeGetFileCount / blitz_node_get_file_count (V(T::U32)) -> U32;
+    "Write the UTF-8 path of selected file `b` into `c`; returns byte count or negative error."; blitzNodeGetFilePath / blitz_node_get_file_path (V(T::U32), V(T::U32), V(T::MutBytes)) -> I32;
+    "Write metadata (size f64, last-modified ms f64) of selected file `b` into `c`."; blitzNodeGetFileMeta / blitz_node_get_file_meta (V(T::U32), V(T::U32), V(T::MutBytes)) -> Bool;
+    "Read the bytes of selected file `b` into `c`; returns byte count or negative error."; blitzNodeReadFile / blitz_node_read_file (V(T::U32), V(T::U32), V(T::MutBytes)) -> I32;
+    "Clear the selected files on a file input node."; blitzNodeClearFiles / blitz_node_clear_files (V(T::U32)) -> Void;
+
+    "Register the retained async network-request callback for `engine` (enabled 0 clears it)."; blitzSetNetworkCallback / blitz_set_network_callback (V(T::U32), Cb(CallbackId::NetworkRequest), Ctx(CallbackId::NetworkRequest), V(T::U32)) -> Void;
+    "Register the retained fetch-response delivery callback for `engine`."; blitzSetFetchResponseCallback / blitz_set_fetch_response_callback (V(T::U32), Cb(CallbackId::FetchResponse), Ctx(CallbackId::FetchResponse)) -> Void;
+    "Start an async HTTP fetch; returns a request ID whose response is pumped via the fetch callback."; blitzDocumentFetchStart / blitz_document_fetch_start (V(T::U32), V(T::String), V(T::String), V(T::String), V(T::MutBytes)) -> U32;
+    "Abort an in-flight fetch request."; blitzDocumentFetchAbort / blitz_document_fetch_abort (V(T::U32), V(T::U32)) -> Void;
+    "Deliver an HTTP fetch response from any thread (status 0 means network error, body carries the message)."; blitzDocumentFetchComplete / blitz_document_fetch_complete (V(T::U32), V(T::U32), V(T::U32), V(T::String), V(T::MutBytes)) -> Void;
+    "Deliver a fetch network error from any thread."; blitzDocumentFetchFail / blitz_document_fetch_fail (V(T::U32), V(T::U32), V(T::String)) -> Void;
+    "Drain completed fetch responses for `doc`, returning the number delivered."; blitzDocumentDrainFetches / blitz_document_drain_fetches (V(T::U32)) -> U32;
 }
 
 #[derive(Serialize)]
@@ -484,6 +525,8 @@ pub fn typescript_declarations() -> String {
         CallbackId::AnimationFrame,
         CallbackId::Resource,
         CallbackId::Layout,
+        CallbackId::NetworkRequest,
+        CallbackId::FetchResponse,
     ] {
         let params: Vec<String> = id
             .params()
@@ -546,6 +589,8 @@ pub fn c_header() -> String {
         CallbackId::AnimationFrame,
         CallbackId::Resource,
         CallbackId::Layout,
+        CallbackId::NetworkRequest,
+        CallbackId::FetchResponse,
     ] {
         let mut params: Vec<String> = id
             .params()

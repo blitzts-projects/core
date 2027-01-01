@@ -29,6 +29,7 @@ fn default_config(
     DocumentConfig {
         viewport: Some(Viewport::new(800, 600, 1.0, ColorScheme::Light)),
         base_url: Some("http://localhost/".to_string()),
+        shell_provider: Some(crate::file::dialog_provider()),
         html_parser_provider: Some(Arc::new(HtmlProvider) as _),
         net_provider,
         ..Default::default()
@@ -184,6 +185,7 @@ c_fn! {
         });
         drive_events(engine, doc, |d| d.flush_pending_events());
         flush_events();
+        crate::fetch::deliver_fetch_completions(engine, doc);
 
         // Push one layout notification only when Blitz reports a real resize,
         // viewport change or scroll, or when an observer explicitly requested

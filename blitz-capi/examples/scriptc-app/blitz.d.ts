@@ -15,6 +15,10 @@ type blitz_resource_callback = (arg0: string, arg1: number) => void;
 
 type blitz_layout_callback = (arg0: number, arg1: number) => void;
 
+type blitz_network_request_callback = (arg0: number, arg1: number, arg2: string, arg3: string, arg4: string, arg5: Uint8Array) => void;
+
+type blitz_fetch_response_callback = (arg0: number, arg1: number, arg2: number, arg3: string, arg4: Uint8Array) => void;
+
 /** Return the C ABI version (2). */
 declare function blitzAbiVersion(): number;
 /** Create an engine bound to the calling thread; returns an engine handle. */
@@ -381,3 +385,33 @@ declare function blitzCanvasClipPath(a: number, b: number, c: number): void;
 declare function blitzCanvasIsPointInPath2D(a: number, b: number, c: number, d: number, e: number): boolean;
 /** Test whether (x, y) is inside the stroked outline of a Path2D. */
 declare function blitzCanvasIsPointInStroke2D(a: number, b: number, c: number, d: number): boolean;
+/** Override file dialog results with a JSON array of paths (empty string restores the native dialog). */
+declare function blitzSetFileDialogResult(a: string): void;
+/** Register in-memory bytes for a virtual selected file path. */
+declare function blitzRegisterVirtualFile(a: string, b: Uint8Array): void;
+/** Open the native file picker for a file input node; returns the number of chosen files. */
+declare function blitzNodeOpenFileDialog(a: number, b: number, c: string): number;
+/** Return the number of files selected on a file input node. */
+declare function blitzNodeGetFileCount(a: number): number;
+/** Write the UTF-8 path of selected file `b` into `c`; returns byte count or negative error. */
+declare function blitzNodeGetFilePath(a: number, b: number, c: Uint8Array): number;
+/** Write metadata (size f64, last-modified ms f64) of selected file `b` into `c`. */
+declare function blitzNodeGetFileMeta(a: number, b: number, c: Uint8Array): boolean;
+/** Read the bytes of selected file `b` into `c`; returns byte count or negative error. */
+declare function blitzNodeReadFile(a: number, b: number, c: Uint8Array): number;
+/** Clear the selected files on a file input node. */
+declare function blitzNodeClearFiles(a: number): void;
+/** Register the retained async network-request callback for `engine` (enabled 0 clears it). */
+declare function blitzSetNetworkCallback(a: number, callback: blitz_network_request_callback, b: number): void;
+/** Register the retained fetch-response delivery callback for `engine`. */
+declare function blitzSetFetchResponseCallback(a: number, callback: blitz_fetch_response_callback): void;
+/** Start an async HTTP fetch; returns a request ID whose response is pumped via the fetch callback. */
+declare function blitzDocumentFetchStart(a: number, b: string, c: string, d: string, e: Uint8Array): number;
+/** Abort an in-flight fetch request. */
+declare function blitzDocumentFetchAbort(a: number, b: number): void;
+/** Deliver an HTTP fetch response from any thread (status 0 means network error, body carries the message). */
+declare function blitzDocumentFetchComplete(a: number, b: number, c: number, d: string, e: Uint8Array): void;
+/** Deliver a fetch network error from any thread. */
+declare function blitzDocumentFetchFail(a: number, b: number, c: string): void;
+/** Drain completed fetch responses for `doc`, returning the number delivered. */
+declare function blitzDocumentDrainFetches(a: number): number;

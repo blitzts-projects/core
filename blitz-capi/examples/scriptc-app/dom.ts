@@ -27,6 +27,23 @@ import {
   createNavigation,
   parseUrl,
 } from "./history.ts";
+import {
+  File,
+  FileList,
+  registerVirtualFile,
+  selectedFiles,
+  setFileDialogResult,
+} from "./files.ts";
+import {
+  Headers,
+  Request,
+  Response,
+  fetch as domFetch,
+  setFetchContext,
+  setNetworkProvider,
+} from "./fetch.ts";
+
+export { File, FileList, Headers, Request, Response, domFetch as fetch, setNetworkProvider, setFileDialogResult, registerVirtualFile };
 
 export const ELEMENT_NODE = 1;
 export const TEXT_NODE = 3;
@@ -759,6 +776,14 @@ export class BlitzNode {
   set checked(v: boolean) {
     blitzNodeSetChecked(this.handle, v);
   }
+  /** Selected files for `<input type="file">`; empty `FileList` otherwise. */
+  get files(): FileList {
+    const out = new Uint8Array(64);
+    const len = blitzNodeGetAttribute(this.handle, "type", out);
+    if (len < 0) return new FileList([]);
+    if (decoder.decode(out.subarray(0, len)).toLowerCase() !== "file") return new FileList([]);
+    return selectedFiles(this.handle);
+  }
   focus(): void {
     blitzDocumentSetFocus(this.doc, this.handle);
   }
@@ -1463,6 +1488,20 @@ export class BlitzWindow {
     }
     return !event.defaultPrevented;
   }
+  fetch(
+    input: string | Request,
+    init?: {
+      method?: string;
+      headers?: Headers | [string, string][] | Record<string, string>;
+      body?: string | Uint8Array | null;
+    },
+  ): Promise<Response> {
+    return domFetch(input, init);
+  }
+  /** Pump completed async fetch responses without calling full layout resolve. */
+  drainFetches(): number {
+    return blitzDocumentDrainFetches(this.doc);
+  }
   getComputedStyle(element: BlitzElement): ComputedStyle {
     return new ComputedStyle(element.handle);
   }
@@ -1844,6 +1883,7 @@ export function createDocument(options: DocumentOptions = {}): BlitzDocument {
     options.height !== undefined ? options.height : 600,
     options.scale !== undefined ? options.scale : 1.0,
   );
+  setFetchContext(handle, eng);
   return doc;
 }
 
@@ -1851,6 +1891,7 @@ export function setDocument(doc: BlitzDocument): void {
   engine = doc.engine;
   document = doc;
   window = doc.window;
+  setFetchContext(doc.handle, doc.engine);
 }
 
 let ownedEngine: number = 0;

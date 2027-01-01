@@ -8,11 +8,13 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
+use std::path::PathBuf;
 use std::time::Instant;
 
 use blitz_dom::{BaseDocument, NodeId};
 
 use crate::events::QueuedEvent;
+use crate::fetch::{FetchResponseFn, NetworkRequestFn};
 
 pub type Handle = u32;
 
@@ -157,6 +159,8 @@ pub struct Engine {
     pub animation_frame_callback: Option<Callback<AnimationFrameFn>>,
     pub resource_callback: Option<Callback<ResourceFn>>,
     pub layout_callback: Option<Callback<LayoutFn>>,
+    pub network_callback: Option<Callback<NetworkRequestFn>>,
+    pub fetch_response_callback: Option<Callback<FetchResponseFn>>,
     pub pending_layout_reason: u32,
     pub pending_redraw: bool,
     pub pending_events: Vec<QueuedEvent>,
@@ -178,6 +182,8 @@ impl Engine {
             animation_frame_callback: None,
             resource_callback: None,
             layout_callback: None,
+            network_callback: None,
+            fetch_response_callback: None,
             pending_layout_reason: 0,
             pending_redraw: false,
             pending_events: Vec::new(),
@@ -273,6 +279,8 @@ pub struct State {
     pub next_resource: Handle,
     /// Blitz `NetHandler`s awaiting bytes from the scriptc host: `(doc, url, handler)`.
     pub pending_resources: HashMap<Handle, (Handle, String, Box<dyn blitz_traits::net::NetHandler>)>,
+    /// Selected files for `<input type="file">` nodes, keyed by `(doc, node)`.
+    pub selected_files: HashMap<(Handle, Handle), Vec<PathBuf>>,
 }
 
 impl State {

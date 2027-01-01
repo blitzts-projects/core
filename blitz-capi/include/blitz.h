@@ -19,6 +19,8 @@ typedef void (*blitz_redraw_callback)( uint32_t arg0, void *ctx );
 typedef void (*blitz_animation_frame_callback)( uint32_t arg0, double arg1, void *ctx );
 typedef void (*blitz_resource_callback)( const uint8_t *arg0_ptr, size_t arg0_len, uint32_t arg1, void *ctx );
 typedef void (*blitz_layout_callback)( uint32_t arg0, uint32_t arg1, void *ctx );
+typedef void (*blitz_network_request_callback)( uint32_t arg0, uint32_t arg1, const uint8_t *arg2_ptr, size_t arg2_len, const uint8_t *arg3_ptr, size_t arg3_len, const uint8_t *arg4_ptr, size_t arg4_len, const uint8_t *arg5_ptr, size_t arg5_len, void *ctx );
+typedef void (*blitz_fetch_response_callback)( uint32_t arg0, uint32_t arg1, uint32_t arg2, const uint8_t *arg3_ptr, size_t arg3_len, const uint8_t *arg4_ptr, size_t arg4_len, void *ctx );
 
 uint32_t blitz_abi_version(void);
 uint32_t blitz_engine_create(void);
@@ -203,6 +205,21 @@ void blitz_canvas_stroke_path(uint32_t a, uint32_t b);
 void blitz_canvas_clip_path(uint32_t a, uint32_t b, uint32_t c);
 bool blitz_canvas_is_point_in_path2d(uint32_t a, uint32_t b, double c, double d, uint32_t e);
 bool blitz_canvas_is_point_in_stroke2d(uint32_t a, uint32_t b, double c, double d);
+void blitz_set_file_dialog_result(const uint8_t *a_ptr, size_t a_len);
+void blitz_register_virtual_file(const uint8_t *a_ptr, size_t a_len, uint8_t *b_ptr, size_t b_len);
+uint32_t blitz_node_open_file_dialog(uint32_t a, uint32_t b, const uint8_t *c_ptr, size_t c_len);
+uint32_t blitz_node_get_file_count(uint32_t a);
+int32_t blitz_node_get_file_path(uint32_t a, uint32_t b, uint8_t *c_ptr, size_t c_len);
+bool blitz_node_get_file_meta(uint32_t a, uint32_t b, uint8_t *c_ptr, size_t c_len);
+int32_t blitz_node_read_file(uint32_t a, uint32_t b, uint8_t *c_ptr, size_t c_len);
+void blitz_node_clear_files(uint32_t a);
+void blitz_set_network_callback(uint32_t a, blitz_network_request_callback callback, void *ctx, uint32_t b);
+void blitz_set_fetch_response_callback(uint32_t a, blitz_fetch_response_callback callback, void *ctx);
+uint32_t blitz_document_fetch_start(uint32_t a, const uint8_t *b_ptr, size_t b_len, const uint8_t *c_ptr, size_t c_len, const uint8_t *d_ptr, size_t d_len, uint8_t *e_ptr, size_t e_len);
+void blitz_document_fetch_abort(uint32_t a, uint32_t b);
+void blitz_document_fetch_complete(uint32_t a, uint32_t b, uint32_t c, const uint8_t *d_ptr, size_t d_len, uint8_t *e_ptr, size_t e_len);
+void blitz_document_fetch_fail(uint32_t a, uint32_t b, const uint8_t *c_ptr, size_t c_len);
+uint32_t blitz_document_drain_fetches(uint32_t a);
 
 #ifdef __cplusplus
 }

@@ -26,7 +26,11 @@ bytemuck = { workspace = true }
 kurbo = { workspace = true }
 parley = { workspace = true }
 peniko = { workspace = true }
-blitz-dom = { workspace = true, features = ["default"] }
+# `file-input` is intentionally excluded: the C ABI owns file selection so
+# native clicks, synthetic `.click()` and `preventDefault()` share one path.
+blitz-dom = { workspace = true, default-features = false, features = [
+    "svg", "woff", "accessibility", "system-fonts", "custom-widget", "text-transform-icu",
+] }
 blitz-html = { workspace = true }
 blitz-paint = { workspace = true }
 blitz-traits = { workspace = true }
@@ -35,6 +39,8 @@ log = "0.4"
 png = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+rfd = { workspace = true, features = ["xdg-portal"] }
+reqwest = { workspace = true, features = ["blocking", "default-tls", "charset"] }
 
 [dev-dependencies]
 blitz-dom = { workspace = true }

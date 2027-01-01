@@ -303,6 +303,14 @@ pub fn flush_events() {
                 }
             }
         }
-        let _ = prevented;
+        if event.name == "click" && !prevented {
+            if let Some(change) = crate::file::file_input_change_event(&event) {
+                with_state(|s| {
+                    if let Some(engine) = s.engines.get_mut(&event.engine) {
+                        engine.pending_events.push(change);
+                    }
+                });
+            }
+        }
     }
 }

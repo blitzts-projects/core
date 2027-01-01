@@ -21,7 +21,7 @@ import { npmPublish, normalizeScope, parsePublishArgs } from "./npm-utils.mjs";
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const SRC = path.join(ROOT, "blitz-capi/examples/scriptc-app");
 const OUT = path.join(ROOT, "dist/npm/dom");
-const SOURCE_FILES = ["dom.ts", "canvas2d.ts", "history.ts", "mutations.ts", "layout-hub.ts", "observers.ts"];
+const SOURCE_FILES = ["dom.ts", "canvas2d.ts", "history.ts", "mutations.ts", "layout-hub.ts", "observers.ts", "files.ts", "fetch.ts"];
 const REFERENCE_LINE = '/// <reference path="./blitz.d.ts" />\n';
 const IMPORT_RE = /(\bfrom\s*|\bimport\s*|\bimport\s*\()(["'])([^"']+)\2/g;
 const CAPI_PLATFORMS = ["linux-x64", "darwin-arm64", "darwin-x64", "win32-x64"];
@@ -69,7 +69,7 @@ with no runtime file IO.
 
 ## Linking the native library
 
-The package includes \`ffi.json\` with all C ABI bindings (180 functions) and
+The package includes \`ffi.json\` with all C ABI bindings (198 functions) and
 system libraries; \`libraries\` is intentionally empty because the Blitz native
 library is platform-specific. npm installs the matching optional dependency
 (\`${capiPkgName}@${capiVersion}\` and its darwin-arm64 / darwin-x64 / win32-x64
@@ -188,6 +188,8 @@ function main() {
       "./canvas2d": "./canvas2d.ts",
       "./observers": "./observers.ts",
       "./layout-hub": "./layout-hub.ts",
+      "./files": "./files.ts",
+      "./fetch": "./fetch.ts",
       "./blitz-abi.ts": "./blitz-abi.ts",
       "./ffi.json": "./ffi.json",
       "./package.json": "./package.json",
