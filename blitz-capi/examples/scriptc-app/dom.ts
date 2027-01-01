@@ -1928,6 +1928,8 @@ export function init(options: DocumentOptions = {}): BlitzDocument {
   }
   windowTitleOverride = options.title !== undefined ? options.title : "";
   windowIconOverride = options.icon !== undefined ? options.icon : "";
+  nativeCss = options.css !== undefined ? options.css : "";
+  lastChromeKey = "";
   const opts: DocumentOptions = {
     html: options.html,
     css: options.css,
@@ -1952,6 +1954,8 @@ export function init(options: DocumentOptions = {}): BlitzDocument {
 let nativeWindowHandle = 0;
 let windowTitleOverride = "";
 let windowIconOverride = "";
+let nativeCss = "";
+let lastChromeKey = "";
 
 const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -2026,12 +2030,155 @@ function containsToken(tokens: string[], token: string): boolean {
   return false;
 }
 
+const HEX_DIGITS = "0123456789abcdef";
+
+function hexDigit(ch: string): number {
+  return HEX_DIGITS.indexOf(ch.toLowerCase());
+}
+
+function stripWhitespace(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charAt(i);
+    if (ch !== " " && ch !== "\n" && ch !== "\r" && ch !== "\t") out += ch;
+  }
+  return out;
+}
+
+/** Parse standard CSS colors accepted by `<meta name="theme-color">`. */
+function parseCssColor(value: string): number {
+  const text = value.trim().toLowerCase();
+  if (text.charAt(0) === "#") {
+    if (text.length === 4) {
+      const r = hexDigit(text.charAt(1));
+      const g = hexDigit(text.charAt(2));
+      const b = hexDigit(text.charAt(3));
+      if (r < 0 || g < 0 || b < 0) return -1;
+      return (r * 17) << 16 | (g * 17) << 8 | b * 17;
+    }
+    if (text.length === 7) {
+      const r = hexDigit(text.charAt(1)) * 16 + hexDigit(text.charAt(2));
+      const g = hexDigit(text.charAt(3)) * 16 + hexDigit(text.charAt(4));
+      const b = hexDigit(text.charAt(5)) * 16 + hexDigit(text.charAt(6));
+      if (r < 0 || g < 0 || b < 0) return -1;
+      return r << 16 | g << 8 | b;
+    }
+    return -1;
+  }
+  if (text.substring(0, 4) === "rgb(" && text.charAt(text.length - 1) === ")") {
+    const parts = text.substring(4, text.length - 1).split(",");
+    if (parts.length !== 3) return -1;
+    const r = parseInt(parts[0].trim(), 10);
+    const g = parseInt(parts[1].trim(), 10);
+    const b = parseInt(parts[2].trim(), 10);
+    if (isNaN(r) || isNaN(g) || isNaN(b)) return -1;
+    return ((r & 255) << 16) | ((g & 255) << 8) | (b & 255);
+  }
+  return -1;
+}
+
+function headMeta(doc: BlitzDocument, name: string): BlitzElement[] {
+  const found: BlitzElement[] = [];
+  const head = doc.head;
+  if (head === null) return found;
+  const children = head.childNodes;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (child instanceof BlitzElement && child.tagName === "META" &&
+        (child.getAttribute("name") ?? "").toLowerCase() === name) {
+      found.push(child);
+    }
+  }
+  return found;
+}
+
+/** `<meta name="color-scheme">` -> -1 auto, 0 light, 1 dark. */
+function windowColorScheme(doc: BlitzDocument): number {
+  const metas = headMeta(doc, "color-scheme");
+  for (let i = 0; i < metas.length; i++) {
+    const parts = splitWhitespace((metas[i].getAttribute("content") ?? "").toLowerCase());
+    for (let j = 0; j < parts.length; j++) {
+      if (parts[j] === "dark" || parts[j] === "light") return parts[j] === "dark" ? 1 : 0;
+    }
+  }
+  if (findIgnoreCase(stripWhitespace(nativeCss), "color-scheme:dark") >= 0) return 1;
+  if (findIgnoreCase(stripWhitespace(nativeCss), "color-scheme:light") >= 0) return 0;
+  return -1;
+}
+
+/** `<meta name="theme-color">` with optional `media` prefers-color-scheme. */
+function windowThemeColor(doc: BlitzDocument, dark: boolean): number {
+  const metas = headMeta(doc, "theme-color");
+  let fallback = -1;
+  for (let i = 0; i < metas.length; i++) {
+    const meta = metas[i];
+    const rgb = parseCssColor(meta.getAttribute("content") ?? "");
+    if (rgb < 0) continue;
+    const media = (meta.getAttribute("media") ?? "").toLowerCase();
+    const isDark = findIgnoreCase(media, "dark") >= 0;
+    const isLight = findIgnoreCase(media, "light") >= 0;
+    if (dark && isDark) return rgb;
+    if (!dark && isLight) return rgb;
+    if (!isDark && !isLight && fallback < 0) fallback = rgb;
+  }
+  return fallback;
+}
+
+function hasDragRegion(node: BlitzNode): boolean {
+  if (node instanceof BlitzElement) {
+    const region = (node.getAttribute("app-region") ?? node.getAttribute("data-app-region") ?? "").toLowerCase();
+    if (region === "drag") return true;
+    const children = node.childNodes;
+    for (let i = 0; i < children.length; i++) {
+      if (hasDragRegion(children[i])) return true;
+    }
+  }
+  return false;
+}
+
+/** An HTML/CSS custom titlebar (`app-region: drag`) replaces OS decorations. */
+function usesCustomTitlebar(doc: BlitzDocument): boolean {
+  if (findIgnoreCase(stripWhitespace(nativeCss), "app-region:drag") >= 0) return true;
+  const root = doc.documentElement;
+  return root !== null && hasDragRegion(root);
+}
+
+/** Keep native chrome in sync with Web-standard HTML metadata and CSS. */
+function syncWindowChrome(): void {
+  if (nativeWindowHandle === 0) return;
+  const scheme = windowColorScheme(document);
+  const dark = scheme === 1;
+  const caption = windowThemeColor(document, dark);
+  const custom = usesCustomTitlebar(document);
+  const key = "" + scheme + "|" + caption + "|" + (custom ? 1 : 0);
+  if (key === lastChromeKey) return;
+  lastChromeKey = key;
+  blitzWindowSetTheme(nativeWindowHandle, caption < 0 ? 0xFFFFFFFF : caption, scheme);
+  blitzWindowSetFrame(nativeWindowHandle, custom ? 3 : 2);
+}
+
+/**
+ * Drive custom titlebar controls from an HTML/CSS titlebar.
+ * Actions: `close`, `minimize`, `maximize`, `drag`.
+ */
+export function windowControls(action: string): void {
+  if (nativeWindowHandle === 0) return;
+  let code = 0;
+  if (action === "minimize") code = 1;
+  else if (action === "maximize") code = 2;
+  else if (action === "drag") code = 3;
+  blitzWindowAction(nativeWindowHandle, code);
+}
+
 /**
  * Open a native OS window for the active document and keep its frame in sync
  * with DOM/React updates through scriptc's timer loop. The initial chrome
- * follows Web standards: `<title>` / `document.title` for the title bar and
- * `<link rel="icon">` for the window icon. Returns the window handle, or 0 if
- * the host cannot create a window.
+ * follows Web standards: `<title>` / `document.title` for the title bar,
+ * `<link rel="icon">` for the window icon, `<meta name="theme-color">` and
+ * `<meta name="color-scheme">` for the caption color and theme, plus
+ * `app-region: drag` for an optional HTML/CSS custom titlebar with rounded
+ * native corners. Returns the window handle, or 0 if the host cannot create
+ * a window.
  */
 export function showWindow(title?: string, icon?: string): number {
   if (nativeWindowHandle !== 0) return nativeWindowHandle;
@@ -2047,9 +2194,11 @@ export function showWindow(title?: string, icon?: string): number {
   };
   let lastIconHref = overrideIcon !== "" ? overrideIcon : windowIconHref(document);
   applyIcon(lastIconHref);
+  syncWindowChrome();
   let lastTitle = name;
   const tick = () => {
     if (nativeWindowHandle === 0) return;
+    syncWindowChrome();
     const currentTitle = overrideTitle !== "" ? overrideTitle : (document.title || "Blitz");
     if (currentTitle !== lastTitle) {
       lastTitle = currentTitle;

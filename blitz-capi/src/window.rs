@@ -9,7 +9,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::num::NonZeroU32;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
@@ -22,7 +22,9 @@ use winit::dpi::LogicalSize;
 use winit::event::{ButtonSource, ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::icon::{Icon, RgbaIcon};
-use winit::window::{Window, WindowAttributes, WindowId};
+#[cfg(target_os = "windows")]
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use winit::window::{Theme, Window, WindowAttributes, WindowId};
 
 use crate::state::{
     ERR_INVALID_ARG, ERR_NOT_FOUND, ERR_RENDER_FAILED, Handle, in_str, next_doc_handle,
@@ -46,12 +48,28 @@ pub enum OsEvent {
     Close,
 }
 
+/// Web-standard window chrome derived from HTML metadata and CSS.
+#[derive(Clone, Copy, Default)]
+struct ChromeState {
+    /// `<meta name="theme-color">` as 0xRRGGBB.
+    caption_rgb: Option<u32>,
+    /// `<meta name="color-scheme">` / CSS `color-scheme`.
+    theme: Option<Theme>,
+    /// An HTML/CSS custom titlebar (`app-region: drag`) replaces OS decorations.
+    custom_titlebar: bool,
+    /// Request platform-native rounded window corners.
+    rounded: bool,
+}
+
 struct Shared {
     frame: Mutex<Option<Frame>>,
     events: Mutex<VecDeque<OsEvent>>,
     /// Pending title/icon updates (also used to seed the initial OS window).
     title: Mutex<Option<String>>,
     icon: Mutex<Option<Vec<u8>>>,
+    chrome: Mutex<ChromeState>,
+    chrome_version: AtomicU32,
+    actions: Mutex<VecDeque<u32>>,
     closed: AtomicBool,
 }
 
@@ -63,12 +81,13 @@ struct WindowApp {
     surface: Option<softbuffer::Surface<Arc<dyn Window>, Arc<dyn Window>>>,
     _context: Option<softbuffer::Context<Arc<dyn Window>>>,
     cursor: (f32, f32),
+    applied_chrome: u32,
 }
 
 impl WindowApp {
-    /// Apply the latest title/icon requests from the scriptc thread. Safe to
-    /// call before the window exists: pending values are consumed once created.
-    fn apply_chrome(&mut self) {
+    /// Apply the latest title/icon/chrome/action requests from the scriptc
+    /// thread. Safe to call before the window exists: state is kept in `Shared`.
+    fn apply_chrome(&mut self, event_loop: &dyn ActiveEventLoop) {
         let title = self.shared.title.lock().ok().and_then(|mut t| t.take());
         if let (Some(title), Some(window)) = (title, &self.window) {
             window.set_title(&title);
@@ -78,6 +97,51 @@ impl WindowApp {
             if let Some(icon) = decode_icon(&bytes) {
                 window.set_window_icon(Some(icon));
             }
+        }
+        let version = self.shared.chrome_version.load(Ordering::SeqCst);
+        if version != self.applied_chrome {
+            if let (Ok(state), Some(window)) =
+                (self.shared.chrome.lock(), self.window.as_deref())
+            {
+                let state = *state;
+                window.set_theme(state.theme);
+                window.set_decorations(!state.custom_titlebar);
+                #[cfg(target_os = "windows")]
+                apply_windows_chrome(window, &state);
+            }
+            self.applied_chrome = version;
+        }
+        let actions: Vec<u32> = self
+            .shared
+            .actions
+            .lock()
+            .ok()
+            .map(|mut q| q.drain(..).collect())
+            .unwrap_or_default();
+        for action in actions {
+            self.perform_action(action, event_loop);
+        }
+    }
+
+    fn perform_action(&mut self, action: u32, event_loop: &dyn ActiveEventLoop) {
+        let Some(window) = self.window.as_deref() else {
+            return;
+        };
+        match action {
+            0 => {
+                self.shared.closed.store(true, Ordering::SeqCst);
+                self.push(OsEvent::Close);
+                self.surface = None;
+                self._context = None;
+                self.window = None;
+                event_loop.exit();
+            }
+            1 => window.set_minimized(true),
+            2 => window.set_maximized(!window.is_maximized()),
+            3 => {
+                let _ = window.drag_window();
+            }
+            _ => {}
         }
     }
 
@@ -125,8 +189,11 @@ impl ApplicationHandler for WindowApp {
             return;
         }
         let initial_title = self.shared.title.lock().ok().and_then(|mut t| t.take());
+        let initial_chrome = self.shared.chrome.lock().ok().map(|c| *c).unwrap_or_default();
         let mut attrs = WindowAttributes::default()
-            .with_surface_size(LogicalSize::new(self.width, self.height));
+            .with_surface_size(LogicalSize::new(self.width, self.height))
+            .with_decorations(!initial_chrome.custom_titlebar)
+            .with_theme(initial_chrome.theme);
         if let Some(title) = &initial_title {
             attrs = attrs.with_title(title.clone());
         }
@@ -149,11 +216,11 @@ impl ApplicationHandler for WindowApp {
         self.window = Some(window);
         self._context = Some(context);
         self.surface = Some(surface);
-        self.apply_chrome();
+        self.apply_chrome(event_loop);
     }
 
-    fn proxy_wake_up(&mut self, _event_loop: &dyn ActiveEventLoop) {
-        self.apply_chrome();
+    fn proxy_wake_up(&mut self, event_loop: &dyn ActiveEventLoop) {
+        self.apply_chrome(event_loop);
         self.paint();
     }
 
@@ -303,6 +370,12 @@ impl WindowHandle {
             events: Mutex::new(VecDeque::new()),
             title: Mutex::new(Some(title)),
             icon: Mutex::new(None),
+            chrome: Mutex::new(ChromeState {
+                rounded: true,
+                ..ChromeState::default()
+            }),
+            chrome_version: AtomicU32::new(1),
+            actions: Mutex::new(VecDeque::new()),
             closed: AtomicBool::new(false),
         });
         let app = WindowApp {
@@ -313,6 +386,7 @@ impl WindowHandle {
             surface: None,
             _context: None,
             cursor: (0.0, 0.0),
+            applied_chrome: 0,
         };
         // winit 0.31 EventLoop is !Send: create and run it on the GUI thread.
         let (ready_tx, ready_rx) = mpsc::channel();
@@ -402,6 +476,142 @@ pub(crate) fn window_set_icon(window: Handle, png_ptr: *const u8, png_len: usize
         win.proxy.wake_up();
         0
     })
+}
+
+/// Apply Web `<meta name="theme-color">` and `<meta name="color-scheme">` to
+/// the native window chrome. `caption_rgb == 0xFFFFFFFF` clears the color and
+/// restores the system default; `theme` is -1 (auto), 0 (light), 1 (dark).
+pub(crate) fn window_set_theme(window: Handle, caption_rgb: u32, theme: i32) -> i32 {
+    if theme < -1 || theme > 1 {
+        return ERR_INVALID_ARG;
+    }
+    let resolved_theme = match theme {
+        0 => Some(Theme::Light),
+        1 => Some(Theme::Dark),
+        _ => None,
+    };
+    WINDOWS.with(|w| {
+        let mut windows = w.borrow_mut();
+        let Some(win) = windows.get_mut(&window) else {
+            return ERR_NOT_FOUND;
+        };
+        if win.shared.closed.load(Ordering::SeqCst) {
+            return ERR_NOT_FOUND;
+        }
+        if let Ok(mut chrome) = win.shared.chrome.lock() {
+            chrome.caption_rgb = (caption_rgb != 0xFFFFFFFF).then_some(caption_rgb & 0xFFFFFF);
+            chrome.theme = resolved_theme;
+        }
+        win.shared.chrome_version.fetch_add(1, Ordering::SeqCst);
+        win.proxy.wake_up();
+        0
+    })
+}
+
+/// `flags`: bit 0 replaces OS decorations with an HTML/CSS titlebar, bit 1
+/// requests platform-native rounded corners.
+pub(crate) fn window_set_frame(window: Handle, flags: u32) -> i32 {
+    WINDOWS.with(|w| {
+        let mut windows = w.borrow_mut();
+        let Some(win) = windows.get_mut(&window) else {
+            return ERR_NOT_FOUND;
+        };
+        if win.shared.closed.load(Ordering::SeqCst) {
+            return ERR_NOT_FOUND;
+        }
+        if let Ok(mut chrome) = win.shared.chrome.lock() {
+            chrome.custom_titlebar = flags & 1 != 0;
+            chrome.rounded = flags & 2 != 0;
+        }
+        win.shared.chrome_version.fetch_add(1, Ordering::SeqCst);
+        win.proxy.wake_up();
+        0
+    })
+}
+
+/// Queue an OS window action: 0 close, 1 minimize, 2 toggle maximize, 3 drag.
+pub(crate) fn window_action(window: Handle, action: u32) -> i32 {
+    if action > 3 {
+        return ERR_INVALID_ARG;
+    }
+    WINDOWS.with(|w| {
+        let mut windows = w.borrow_mut();
+        let Some(win) = windows.get_mut(&window) else {
+            return ERR_NOT_FOUND;
+        };
+        if win.shared.closed.load(Ordering::SeqCst) {
+            return ERR_NOT_FOUND;
+        }
+        if let Ok(mut actions) = win.shared.actions.lock() {
+            actions.push_back(action);
+        }
+        win.proxy.wake_up();
+        0
+    })
+}
+
+/// Windows 11 DWM caption/border/text colors and rounded corners. These APIs
+/// are ignored by older Windows versions; failures are non-fatal.
+#[cfg(target_os = "windows")]
+fn apply_windows_chrome(window: &dyn Window, state: &ChromeState) {
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: *mut core::ffi::c_void,
+            attribute: u32,
+            value: *const core::ffi::c_void,
+            size: u32,
+        ) -> i32;
+    }
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWA_CAPTION_COLOR: u32 = 35;
+    const DWMWA_TEXT_COLOR: u32 = 36;
+    const DWMWCP_DEFAULT: u32 = 0;
+    const DWMWCP_ROUND: u32 = 2;
+
+    let Ok(handle) = window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = win32.hwnd.get() as *mut core::ffi::c_void;
+    unsafe {
+        if let Some(rgb) = state.caption_rgb {
+            // COLORREF is 0x00BBGGRR.
+            let colorref = ((rgb & 0xFF) << 16) | (rgb & 0x00FF00) | ((rgb >> 16) & 0xFF);
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_CAPTION_COLOR,
+                &colorref as *const _ as *const _,
+                4,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                &colorref as *const _ as *const _,
+                4,
+            );
+            let r = ((rgb >> 16) & 0xFF) as f32;
+            let g = ((rgb >> 8) & 0xFF) as f32;
+            let b = (rgb & 0xFF) as f32;
+            let dark = match state.theme {
+                Some(Theme::Dark) => true,
+                Some(Theme::Light) => false,
+                None => (0.2126 * r + 0.7152 * g + 0.0722 * b) < 128.0,
+            };
+            let text: u32 = if dark { 0x00FCFAF8 } else { 0x002A170F };
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, &text as *const _ as *const _, 4);
+        }
+        let pref: u32 = if state.rounded { DWMWCP_ROUND } else { DWMWCP_DEFAULT };
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &pref as *const _ as *const _,
+            4,
+        );
+    }
 }
 
 pub(crate) fn window_present(window: Handle, doc: Handle) -> i32 {

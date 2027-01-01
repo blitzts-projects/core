@@ -101,7 +101,7 @@ function verifyHeader(file, verifier) {
 }
 
 function main() {
-  const args = parsePublishArgs(process.argv, { version: "0.3.0" });
+  const args = parsePublishArgs(process.argv, { version: "0.4.0" });
   const platformKey = args.platform || `${process.platform}-${process.arch}`;
   const target = PLATFORMS[platformKey];
   if (!target) throw new Error(`Unsupported platform '${platformKey}'`);

@@ -288,6 +288,9 @@ bindings! {
     "Open an OS window titled `title` with `width` x `height` client area."; blitzWindowOpen / blitz_window_open (V(T::String), V(T::U32), V(T::U32)) -> U32;
     "Update the OS window title (mirrors `document.title`)."; blitzWindowSetTitle / blitz_window_set_title (V(T::U32), V(T::String)) -> I32;
     "Update the OS window icon from PNG or ICO bytes (mirrors the HTML link rel=icon)."; blitzWindowSetIcon / blitz_window_set_icon (V(T::U32), V(T::MutBytes)) -> I32;
+    "Set the OS window caption color (0xRRGGBB) and theme (-1 auto, 0 light, 1 dark), mirroring meta theme-color and color-scheme."; blitzWindowSetTheme / blitz_window_set_theme (V(T::U32), V(T::U32), V(T::I32)) -> I32;
+    "Set OS window frame flags (bit 0 custom titlebar, bit 1 rounded corners)."; blitzWindowSetFrame / blitz_window_set_frame (V(T::U32), V(T::U32)) -> I32;
+    "Perform an OS window action (0 close, 1 minimize, 2 toggle maximize, 3 drag)."; blitzWindowAction / blitz_window_action (V(T::U32), V(T::U32)) -> I32;
     "Render `doc` and present the RGBA8 frame into the OS window."; blitzWindowPresent / blitz_window_present (V(T::U32), V(T::U32)) -> I32;
     "Drain OS window events into the attached document; returns 1 if open, 0 if closed."; blitzWindowPoll / blitz_window_poll (V(T::U32)) -> I32;
     "Close the OS window and release its GUI thread."; blitzWindowClose / blitz_window_close (V(T::U32)) -> Void;

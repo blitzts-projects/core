@@ -123,6 +123,12 @@ declare function blitzWindowOpen(a: string, b: number, c: number): number;
 declare function blitzWindowSetTitle(a: number, b: string): number;
 /** Update the OS window icon from PNG or ICO bytes (mirrors the HTML link rel=icon). */
 declare function blitzWindowSetIcon(a: number, b: Uint8Array): number;
+/** Set the OS window caption color (0xRRGGBB) and theme (-1 auto, 0 light, 1 dark), mirroring meta theme-color and color-scheme. */
+declare function blitzWindowSetTheme(a: number, b: number, c: number): number;
+/** Set OS window frame flags (bit 0 custom titlebar, bit 1 rounded corners). */
+declare function blitzWindowSetFrame(a: number, b: number): number;
+/** Perform an OS window action (0 close, 1 minimize, 2 toggle maximize, 3 drag). */
+declare function blitzWindowAction(a: number, b: number): number;
 /** Render `doc` and present the RGBA8 frame into the OS window. */
 declare function blitzWindowPresent(a: number, b: number): number;
 /** Drain OS window events into the attached document; returns 1 if open, 0 if closed. */

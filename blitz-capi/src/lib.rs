@@ -164,6 +164,27 @@ c_fn! {
 }
 
 c_fn! {
+    /// Set the OS window caption color (0xRRGGBB) and theme (-1 auto, 0 light, 1 dark).
+    blitz_window_set_theme(window: Handle, caption_rgb: u32, theme: i32) -> i32 {
+        window::window_set_theme(window, caption_rgb, theme)
+    }
+}
+
+c_fn! {
+    /// Set OS window frame flags (bit 0 custom titlebar, bit 1 rounded corners).
+    blitz_window_set_frame(window: Handle, flags: u32) -> i32 {
+        window::window_set_frame(window, flags)
+    }
+}
+
+c_fn! {
+    /// Perform an OS window action (0 close, 1 minimize, 2 toggle maximize, 3 drag).
+    blitz_window_action(window: Handle, action: u32) -> i32 {
+        window::window_action(window, action)
+    }
+}
+
+c_fn! {
     /// Render `doc` and present the RGBA8 frame into the OS window.
     blitz_window_present(window: Handle, doc: Handle) -> i32 {
         window::window_present(window, doc)

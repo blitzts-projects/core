@@ -35,7 +35,7 @@ jobs:
       - name: Create starter project from npm
         shell: pwsh
         run: |
-          npm exec --prefer-online --registry=https://registry.npmjs.org --yes -- @blitzts/create-app@0.1.11 my-app --bundler vite --template react --install
+          npm exec --prefer-online --registry=https://registry.npmjs.org --yes -- @blitzts/create-app@0.1.12 my-app --bundler vite --template react --install
           node -e "for (const p of ['dom','blitz-capi-win32-x64','vite-native-codemod','react','react-dom']) console.log('@blitzts/' + p, require('./my-app/node_modules/@blitzts/' + p + '/package.json').version)"
 
       - name: Native build and link with showWindow
@@ -76,6 +76,7 @@ jobs:
             [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
             [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
             [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int cmd);
+            [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out uint value, int size);
             public static string Title(IntPtr hWnd) {
               int len = GetWindowTextLength(hWnd);
               if (len <= 0) return "";
@@ -124,6 +125,13 @@ jobs:
           $w = $rect.Right - $rect.Left; $h = $rect.Bottom - $rect.Top
           Write-Host "WINDOW hwnd=$hwnd title=$([WinCap]::Title($hwnd)) rect=$($rect.Left),$($rect.Top),$w,$h"
           if ($([WinCap]::Title($hwnd)) -ne "BlitzTS + Vite") { throw "Window title did not come from HTML <title>" }
+          $caption = [uint32]0
+          $corner = [uint32]0
+          $hrCaption = [WinCap]::DwmGetWindowAttribute($hwnd, 35, [ref]$caption, 4)
+          $hrCorner = [WinCap]::DwmGetWindowAttribute($hwnd, 33, [ref]$corner, 4)
+          Write-Host "DWM hrCaption=$hrCaption caption=0x$('{0:X8}' -f $caption) hrCorner=$hrCorner corner=$corner"
+          if ($hrCaption -eq 0 -and $caption -ne 0x00FFFFFF) { throw "DWM caption color did not match meta theme-color (#ffffff)" }
+          if ($hrCorner -eq 0 -and $corner -ne 2) { throw "DWM rounded corner preference was not applied" }
           $bmp = New-Object System.Drawing.Bitmap($w, $h)
           $g = [System.Drawing.Graphics]::FromImage($bmp)
           $g.CopyFromScreen($rect.Left, $rect.Top, 0, 0, (New-Object System.Drawing.Size($w, $h)))
