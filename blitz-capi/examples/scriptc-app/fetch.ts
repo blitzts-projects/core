@@ -90,7 +90,11 @@ export class Headers {
   }
 }
 
-export type BodyInit = string | Uint8Array | Blob | FormData;
+/// Request body types: `string`, `Uint8Array`, `ArrayBuffer`, `Blob`, `FormData`.
+/// ScriptC cannot statically lower `ArrayBuffer` in a union alongside other
+/// typed class arms, so the declared type is widened to `string | object` and
+/// `encodeBody` validates the concrete runtime type.
+export type BodyInit = string | object;
 
 export interface RequestInit {
   method?: string;
@@ -107,12 +111,16 @@ interface EncodedBody {
 function encodeBody(body: BodyInit | null | undefined): EncodedBody {
   if (body === undefined || body === null) return { bytes: new Uint8Array(0), contentType: "" };
   if (typeof body === "string") return { bytes: fetchEncoder.encode(body), contentType: "text/plain;charset=UTF-8" };
-  if (body instanceof Uint8Array) return { bytes: body, contentType: "" };
+  if (body instanceof ArrayBuffer) return { bytes: new Uint8Array(body as ArrayBuffer), contentType: "" };
+  if (body instanceof Uint8Array) return { bytes: body as Uint8Array, contentType: "" };
   if (body instanceof FormData) {
     const boundary = formDataBoundary();
     return { bytes: encodeFormData(body, boundary), contentType: "multipart/form-data; boundary=" + boundary };
   }
-  return { bytes: body._bytes(), contentType: body.type === "" ? "" : body.type };
+  if (body instanceof Blob) {
+    return { bytes: (body as Blob)._bytes(), contentType: (body as Blob).type === "" ? "" : (body as Blob).type };
+  }
+  throw new TypeError("Unsupported fetch body type");
 }
 
 export class Request {

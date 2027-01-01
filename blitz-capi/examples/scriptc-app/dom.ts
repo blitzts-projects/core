@@ -37,6 +37,7 @@ import {
 import {
   Headers,
   Request,
+  type RequestInit,
   Response,
   fetch as domFetch,
   setFetchContext,
@@ -1528,15 +1529,7 @@ export class BlitzWindow {
     }
     return !event.defaultPrevented;
   }
-  fetch(
-    input: string | Request,
-    init?: {
-      method?: string;
-      headers?: Headers | [string, string][] | Record<string, string>;
-      body?: string | Uint8Array | Blob | FormData | null;
-      signal?: AbortSignal | null;
-    },
-  ): Promise<Response> {
+  fetch(input: string | Request, init?: RequestInit): Promise<Response> {
     return domFetch(input, init);
   }
   /** Pump completed async fetch responses without calling full layout resolve. */

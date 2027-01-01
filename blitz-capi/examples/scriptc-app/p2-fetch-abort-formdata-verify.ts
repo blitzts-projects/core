@@ -8,6 +8,7 @@ import {
   AbortSignal,
   Blob,
   FormData,
+  Request,
   document,
   fetch,
   init,
@@ -34,6 +35,10 @@ registerVirtualFile("/virtual/beta.md", "# beta");
 interface UploadEcho {
   contentType: string;
   body: string;
+}
+
+interface EchoPayload {
+  received: string;
 }
 
 let done = false;
@@ -171,6 +176,28 @@ async function run(): Promise<void> {
   const healthy = new AbortController();
   const ok = await fetch(BASE + "/hello", { signal: healthy.signal });
   if (ok.status !== 200 || (await ok.text()) !== "hello from http") fail("fetch with healthy signal failed");
+
+  // 9. ArrayBuffer request body: direct fetch, Request, and Response.arrayBuffer() round-trip
+  const ab = new ArrayBuffer(5);
+  const abBytes = new Uint8Array(ab);
+  abBytes[0] = 72; abBytes[1] = 101; abBytes[2] = 108; abBytes[3] = 108; abBytes[4] = 111;
+  const echoed = await fetch(BASE + "/echo", { method: "POST", body: ab });
+  const echoPayload = await echoed.json() as EchoPayload;
+  if (echoed.status !== 200 || echoPayload.received !== "Hello") fail("fetch ArrayBuffer body failed");
+
+  const reqBuf = new ArrayBuffer(3);
+  const reqBytes = new Uint8Array(reqBuf);
+  reqBytes[0] = 66; reqBytes[1] = 121; reqBytes[2] = 101;
+  const req = new Request(BASE + "/echo", { method: "POST", body: reqBuf });
+  const reqResp = await window.fetch(req);
+  const reqPayload = await reqResp.json() as EchoPayload;
+  if (reqPayload.received !== "Bye") fail("Request/Window.fetch ArrayBuffer body failed");
+
+  const helloBuf = await (await fetch(BASE + "/hello")).arrayBuffer();
+  const loop = await fetch(BASE + "/echo", { method: "POST", body: helloBuf });
+  const loopPayload = await loop.json() as EchoPayload;
+  if (loopPayload.received !== "hello from http") fail("Response.arrayBuffer() -> fetch body round-trip failed");
+  console.log("ArrayBuffer body: OK");
   console.log("p2-fetch-abort-formdata-verify done");
 }
 
