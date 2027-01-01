@@ -50,10 +50,10 @@ console.log("selectors: OK");
 
 // 2. Host-provided Web globals must exist at runtime; DOM layer must not shadow them.
 // `FormData` is a Node global that ScriptC native code cannot construct or
-// access [SC2020], so the DOM implementation stays on `window.FormData` and
-// bare references must be imported from `@blitzts/dom`.
+// access [SC2020], so it is never installed globally: the codemod rewrites
+// bare `FormData` and `window.FormData` to an import from `@blitzts/dom`.
 assert(typeof Event === "function" && typeof CustomEvent === "function", "Event / CustomEvent globals");
-assert(typeof window.FormData === "function" && typeof AbortController === "function", "FormData / AbortController globals");
+assert(typeof AbortController === "function", "AbortController global");
 assert(typeof URLSearchParams === "function" && typeof fetch === "function", "URLSearchParams / fetch globals");
 assert(new Event("compat:evt", { composed: true }).composed === true, "Event.composed init");
 assert(globalThis.localStorage === window.localStorage, "localStorage global binding");

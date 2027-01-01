@@ -2182,7 +2182,6 @@ export class BlitzWindow {
   readonly AbortController: typeof AbortController = AbortController;
   readonly AbortSignal: typeof AbortSignal = AbortSignal;
   readonly Blob: typeof Blob = Blob;
-  readonly FormData: typeof FormData = FormData;
   readonly Event: typeof DomEvent = DomEvent;
   readonly CustomEvent: typeof DomCustomEvent = DomCustomEvent;
   readonly ErrorEvent: typeof DomErrorEvent = DomErrorEvent;

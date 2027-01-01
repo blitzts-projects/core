@@ -103,8 +103,8 @@ async function run(): Promise<void> {
     fail("new FormData(form) did not read live controls");
   }
   const firstFile = fromForm.getAll("upload")[0];
-  if (!(firstFile instanceof Blob) || window.Blob !== Blob || window.FormData !== FormData) {
-    fail("FormData file is not a Blob or window globals mismatch");
+  if (!(firstFile instanceof Blob) || window.Blob !== Blob) {
+    fail("FormData file is not a Blob or window Blob global mismatch");
   }
   if (firstFile.name !== "alpha.txt" || (await firstFile.text()) !== "alpha content") {
     fail("FormData file content mismatch");
