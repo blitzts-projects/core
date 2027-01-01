@@ -55,6 +55,8 @@ cargo build -p blitz-boa-runner --release
 
 `globals.js` 为 Web bundle 补齐 blitz-vibey-script 尚未原生绑定的 Web API（localStorage/matchMedia/Event 构造器/`window.dispatchEvent`/`performance`/`MessageChannel`/`Intl.Segmenter` 兜底等）；Boa fork 已开启 `intl_bundled` feature 提供真实 Intl。
 
+ScriptC 侧不需要这类兼容层：`MessageChannel` / `MessagePort` 是 scriptc 运行时内建的 Web API（`MessagePort` 暂无 lowering，故只通过 `channel.port1/2` 使用），`@blitzts/dom` 只把内建构造器暴露为 `window.MessageChannel`，不影子实现。`message-channel-verify.ts` 锁定其行为（异步投递、`onmessage` 与 `addEventListener`、`once`、`close`）。
+
 runner 还内置 **FFI 模式**：复用与 ScriptC 完全相同的 `ffi.json` + `libblitz_capi.so` 契约（201 个 `blitz_*` 函数经 libffi 动态注册为 Boa 全局函数，含回调 trampoline），直接执行普通 ESM JS——用于在不经过打包器的情况下验证 `@blitzts/dom` 源码链路：
 
 ```bash

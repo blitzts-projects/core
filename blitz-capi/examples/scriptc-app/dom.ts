@@ -2170,6 +2170,28 @@ let timerSeq = 0;
 const timeoutHandles = new Map<number, TimerHandle>();
 const intervalHandles = new Map<number, TimerHandle>();
 
+/** Structural view of the runtime's built-in `MessagePort` (no scriptc lowering for the lib type). */
+export interface MessagePortLike {
+  onmessage: ((event: MessageEvent) => void) | null;
+  onmessageerror: ((event: MessageEvent) => void) | null;
+  postMessage(message: unknown, transfer?: unknown): void;
+  addEventListener(
+    type: string,
+    listener: (event: BlitzEvent) => void,
+    options?: boolean | AddEventListenerOptions,
+  ): void;
+  removeEventListener(type: string, listener?: (event: BlitzEvent) => void): void;
+  start(): void;
+  close(): void;
+}
+
+export interface MessageChannelLike {
+  readonly port1: MessagePortLike;
+  readonly port2: MessagePortLike;
+}
+
+export type MessageChannelConstructor = new () => MessageChannelLike;
+
 export class BlitzWindow {
   doc: number;
   engine: number;
@@ -2184,6 +2206,11 @@ export class BlitzWindow {
   readonly WheelEvent: typeof DomWheelEvent = DomWheelEvent;
   readonly FocusEvent: typeof DomFocusEvent = DomFocusEvent;
   readonly InputEvent: typeof DomInputEvent = DomInputEvent;
+  // `MessagePort` has no scriptc lowering yet, so `window.MessageChannel` is
+  // typed structurally to keep the slot static; ports are reached via
+  // `channel.port1/2` and follow the runtime's built-in Web API.
+  readonly MessageChannel: MessageChannelConstructor =
+    MessageChannel as unknown as MessageChannelConstructor;
   readonly UIEvent: typeof DomUIEvent = DomUIEvent;
   readonly DragEvent: typeof DomDragEvent = DomDragEvent;
   readonly CompositionEvent: typeof DomCompositionEvent = DomCompositionEvent;
