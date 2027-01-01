@@ -52,8 +52,10 @@ fn parse_args() -> Result<Options, String> {
     let mut entry = None;
     let mut ticks = 200usize;
     let mut html = None;
-    let mut budget_ms = 5000u64;
-    let mut max_ticks = 200usize;
+    // Enough virtual time for startup splash release (4s cap) + lazy feature
+    // prefetch and two rAF frames; small bundles finish much sooner.
+    let mut budget_ms = 60000u64;
+    let mut max_ticks = 1000usize;
     let mut dump_dom = false;
     let mut dump_errors = 30usize;
     let mut shim = true;
@@ -163,6 +165,25 @@ fn main() {
     }
 }
 
+/// Find the `<body>` element under a document/root node.
+fn find_body(inner: &BaseDocument, id: NodeId) -> Option<NodeId> {
+    let node = inner.get_node(id)?;
+    if node
+        .data
+        .downcast_element()
+        .map(|e| &*e.name.local == "body")
+        .unwrap_or(false)
+    {
+        return Some(id);
+    }
+    for child in node.children.iter() {
+        if let Some(found) = find_body(inner, *child) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 fn run(opts: Options) -> Result<(), String> {
     let html_path = opts
         .html
@@ -221,7 +242,11 @@ fn run(opts: Options) -> Result<(), String> {
     let inner = doc.inner();
     let node_count = inner.query_selector_all("*").map(|v| v.len()).unwrap_or(0);
     let root = inner.root_node().id;
-    let body_text = inner.get_node(root).map(|n| n.text_content()).unwrap_or_default();
+    // Document.text_content() is empty by DOM spec; report the <body> subtree.
+    let body_text = find_body(&inner, root)
+        .and_then(|id| inner.get_node(id))
+        .map(|n| n.text_content())
+        .unwrap_or_default();
     let body_text_len = body_text.chars().count();
     let preview: String = body_text.chars().take(600).collect();
     let elapsed_ms = wall_start.elapsed().as_millis();
@@ -242,23 +267,6 @@ fn run(opts: Options) -> Result<(), String> {
         let mut html = String::new();
         if let Some(root_node) = inner.get_node(root_id) {
             // Prefer serializing <body>; the <head> dump is mostly <style> noise.
-            fn find_body(inner: &BaseDocument, id: NodeId) -> Option<NodeId> {
-                let node = inner.get_node(id)?;
-                if node
-                    .data
-                    .downcast_element()
-                    .map(|e| &*e.name.local == "body")
-                    .unwrap_or(false)
-                {
-                    return Some(id);
-                }
-                for child in node.children.iter() {
-                    if let Some(found) = find_body(inner, *child) {
-                        return Some(found);
-                    }
-                }
-                None
-            }
             let body = find_body(&inner, root_id).and_then(|id| inner.get_node(id));
             match body {
                 Some(body) => body.write_outer_html_pretty(&mut html),

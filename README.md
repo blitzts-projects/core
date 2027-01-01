@@ -51,9 +51,9 @@ cargo build -p blitz-boa-runner --release
 ./target/release/blitz-boa-runner --mode web .boa/index.html --dump-dom --json .boa/boa-report.json
 ```
 
-它使用虚拟时间 pump 定时器与 rAF，输出节点数、文本长度、执行耗时与全部未捕获 JS 错误，`--dump-dom` 会序列化 `<body>` 子树，便于与 ScriptC 后端做行为对照。
+它用虚拟时间 pump 定时器与 rAF（默认 60s / 1000 tick，足够应用释放启动 splash 并加载完延迟 chunk），输出节点数、`<body>` 文本长度、执行耗时与全部未捕获 JS 错误，`--dump-dom` 会序列化 `<body>` 子树，便于与 ScriptC 后端做行为对照。
 
-`globals.js` 为 Web bundle 补齐 blitz-vibey-script 尚未原生绑定的 Web API（localStorage/matchMedia/Event 构造器/`window.dispatchEvent`/`performance`/`MessageChannel`/`Intl.Segmenter` 兜底等）；Boa fork 已开启 `intl_bundled` feature 提供真实 Intl。
+`globals.js` 为 Web bundle 补齐 blitz-vibey-script 尚未原生绑定的 Web API（localStorage/matchMedia/Event 构造器/`window.dispatchEvent`/`performance`/`MessageChannel`/`Intl.Segmenter` 兜底等）；因为 `blitz-vibey-script` 的模块加载器尚未实现 `init_import_meta`，ES 模块的 `import.meta.url` 为 `undefined`，所以还额外给 `URL` 加了相对路径以 `document.baseURI` 为 base 的兜底（解决 Vite preload helper 的 `relative URL without a base`）。Boa fork 已开启 `intl_bundled` feature 提供真实 Intl。
 
 ScriptC 侧不需要这类兼容层：`MessageChannel` / `MessagePort` 是 scriptc 运行时内建的 Web API（`MessagePort` 暂无 lowering，故只通过 `channel.port1/2` 使用），`@blitzts/dom` 只把内建构造器暴露为 `window.MessageChannel`，不影子实现。`message-channel-verify.ts` 锁定其行为（异步投递、`onmessage` 与 `addEventListener`、`once`、`close`）。
 

@@ -16,6 +16,29 @@
       clear() { map.clear(); },
     };
   }
+  // blitz-vibey-script's module loader does not implement `init_import_meta`, so
+  // `import.meta.url` is undefined inside ES modules. Vite's preload helper calls
+  // `new URL(spec, import.meta.url)` and fails with "relative URL without a base".
+  // Fall back to document.baseURI when a relative URL has no explicit base.
+  if (typeof globalThis.URL === "function") {
+    const NativeURL = globalThis.URL;
+    function PatchedURL(input, base) {
+      if (
+        base === undefined &&
+        typeof input === "string" &&
+        !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(input) &&
+        typeof document !== "undefined" &&
+        (document.baseURI || (typeof location !== "undefined" && location.href))
+      ) {
+        return new NativeURL(input, document.baseURI || location.href);
+      }
+      return base === undefined ? new NativeURL(input) : new NativeURL(input, base);
+    }
+    PatchedURL.prototype = NativeURL.prototype;
+    PatchedURL.createObjectURL = NativeURL.createObjectURL;
+    PatchedURL.revokeObjectURL = NativeURL.revokeObjectURL;
+    globalThis.URL = PatchedURL;
+  }
   if (typeof globalThis.localStorage === "undefined") globalThis.localStorage = memoryStorage();
   if (typeof globalThis.sessionStorage === "undefined") globalThis.sessionStorage = memoryStorage();
   if (typeof globalThis.matchMedia === "undefined") {
@@ -293,11 +316,3 @@
     });
   }
 })();
-setTimeout(function () {
-  if (typeof __blitz_send_message === "function") {
-    __blitz_send_message("probe: splash=" + !!document.getElementById("splash")
-      + " rootChildren=" + (document.getElementById("root")?.children.length ?? -1)
-      + " iframes=" + document.querySelectorAll("iframe").length
-      + " baseURI=" + document.baseURI);
-  }
-}, 200);
