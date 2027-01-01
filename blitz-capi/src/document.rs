@@ -1,6 +1,7 @@
 //! Document-level C ABI exports.
 
 use std::ffi::c_void;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -338,6 +339,9 @@ c_fn! {
             let Ok((w, h, rgba)) = render_rgba(doc) else {
                 return ERR_RENDER_FAILED;
             };
+            if let Some(parent) = Path::new(path).parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
             let Ok(file) = std::fs::File::create(path) else {
                 return ERR_RENDER_FAILED;
             };
