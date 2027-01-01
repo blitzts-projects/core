@@ -274,6 +274,7 @@ bindings! {
     "Focus `node` in `doc`; returns true when the focus changed."; blitzDocumentSetFocus / blitz_document_set_focus (V(T::U32), V(T::U32)) -> Bool;
     "Blur the currently focused element."; blitzDocumentBlur / blitz_document_blur (V(T::U32)) -> Void;
     "Move focus to the next focusable node (reverse=1 moves backwards)."; blitzDocumentFocusNext / blitz_document_focus_next (V(T::U32), V(T::U32)) -> U32;
+    "Hit-test viewport-relative CSS coordinates; returns the element handle or 0."; blitzDocumentElementFromPoint / blitz_document_element_from_point (V(T::U32), V(T::F32), V(T::F32)) -> U32;
     "Write a form control's value into `out`."; blitzNodeGetValue / blitz_node_get_value (V(T::U32), V(T::MutBytes)) -> I32;
     "Set a form control's value."; blitzNodeSetValue / blitz_node_set_value (V(T::U32), V(T::String)) -> Void;
     "Return whether a checkbox or radio input is checked."; blitzNodeGetChecked / blitz_node_get_checked (V(T::U32)) -> Bool;

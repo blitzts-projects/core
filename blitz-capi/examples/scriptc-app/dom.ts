@@ -1,4 +1,5 @@
 /// <reference path="./blitz.d.ts" />
+import { BlitzEvent, type EventListener, EVENT_FLAG_PREVENT_DEFAULT, EVENT_FLAG_STOP_IMMEDIATE, EVENT_FLAG_STOP_PROPAGATION, EVENT_PHASE_AT_TARGET, MOD_ALT, MOD_CONTROL, MOD_META, MOD_SHIFT } from "./event-base.ts";
 //! Browser-style DOM layer over Blitz's C ABI, for scriptc.
 //!
 //! This is the surface Vue/React-style renderers talk to: `document.createElement`,
@@ -45,11 +46,32 @@ import {
 } from "./fetch.ts";
 import { AbortController, AbortError, AbortSignal, isAbortError } from "./abort.ts";
 import { Blob, FormData, encodeFormData, formDataBoundary } from "./form-data.ts";
+import { DOMStringMap } from "./dataset.ts";
+import { CSS } from "./css-utils.ts";
+import { FileReader, URLSearchParams } from "./file-reader.ts";
+import { Navigator, navigator } from "./navigator.ts";
+import {
+  ClipboardEvent as DomClipboardEvent, CompositionEvent as DomCompositionEvent,
+  CustomEvent as DomCustomEvent, DragEvent as DomDragEvent, ErrorEvent as DomErrorEvent,
+  Event as DomEvent, FocusEvent as DomFocusEvent, InputEvent as DomInputEvent,
+  KeyboardEvent as DomKeyboardEvent, MessageEvent as DomMessageEvent,
+  MouseEvent as DomMouseEvent, PointerEvent as DomPointerEvent,
+  StorageEvent as DomStorageEvent, UIEvent as DomUIEvent, WheelEvent as DomWheelEvent,
+} from "./events.ts";
+import { Storage, localStorage, sessionStorage } from "./storage.ts";
 
 export {
-  AbortController, AbortError, AbortSignal, Blob, File, FileList, FormData,
-  Headers, Request, Response, domFetch as fetch, encodeFormData, formDataBoundary,
-  isAbortError, setNetworkProvider, setFileDialogResult, registerVirtualFile,
+  CSS, FileReader, URLSearchParams, navigator,
+  DomClipboardEvent as ClipboardEvent, DomCompositionEvent as CompositionEvent,
+  DomCustomEvent as CustomEvent, DomDragEvent as DragEvent, DomErrorEvent as ErrorEvent,
+  DomEvent as Event, DomFocusEvent as FocusEvent, DomInputEvent as InputEvent,
+  DomKeyboardEvent as KeyboardEvent, DomMessageEvent as MessageEvent,
+  DomMouseEvent as MouseEvent, DomPointerEvent as PointerEvent,
+  DomStorageEvent as StorageEvent, DomUIEvent as UIEvent, DomWheelEvent as WheelEvent,
+  AbortController, AbortError, AbortSignal, Blob, DOMStringMap, File, FileList, FormData,
+  Headers, Request, Response, Storage, domFetch as fetch, encodeFormData, formDataBoundary,
+  isAbortError, localStorage, sessionStorage, setFileDialogResult, registerVirtualFile,
+  setNetworkProvider,
 };
 
 /** Serialize a form's data set (including selected files) to JSON without sending it. */
@@ -65,20 +87,11 @@ export const COMMENT_NODE = 8;
 export const DOCUMENT_NODE = 9;
 export const DOCUMENT_FRAGMENT_NODE = 11;
 
-// keyboard_types::Modifiers bit flags used by Blitz.
-export const MOD_ALT = 0x01;
-export const MOD_ALT_GRAPH = 0x02;
-export const MOD_CONTROL = 0x08;
-export const MOD_META = 0x40;
-export const MOD_SHIFT = 0x200;
-
-export const EVENT_PHASE_CAPTURING = 1;
-export const EVENT_PHASE_AT_TARGET = 2;
-export const EVENT_PHASE_BUBBLING = 3;
-
-export const EVENT_FLAG_STOP_PROPAGATION = 1;
-export const EVENT_FLAG_STOP_IMMEDIATE = 2;
-export const EVENT_FLAG_PREVENT_DEFAULT = 4;
+export {
+  EVENT_FLAG_PREVENT_DEFAULT, EVENT_FLAG_STOP_IMMEDIATE, EVENT_FLAG_STOP_PROPAGATION,
+  EVENT_PHASE_AT_TARGET, EVENT_PHASE_BUBBLING, EVENT_PHASE_CAPTURING,
+  MOD_ALT, MOD_ALT_GRAPH, MOD_CONTROL, MOD_META, MOD_SHIFT,
+} from "./event-base.ts";
 
 export interface AddEventListenerOptions {
   capture?: boolean;
@@ -327,98 +340,8 @@ export class DOMRect {
   get bottom(): number { return this.y + this.height; }
 }
 
-export class BlitzEvent {
-  type: string;
-  target: BlitzNode | null;
-  currentTarget: BlitzNode | null;
-  clientX: number;
-  clientY: number;
-  key: number;
-  modifiers: number;
-  defaultPrevented: boolean = false;
-  altKey: boolean;
-  ctrlKey: boolean;
-  metaKey: boolean;
-  shiftKey: boolean;
-  button: number = 0;
-  buttons: number = 0;
-  detail: number = 0;
-  screenX: number = 0;
-  screenY: number = 0;
-  pageX: number = 0;
-  pageY: number = 0;
-  relatedTarget: BlitzNode | null = null;
-  isPrimary: boolean = false;
-  pointerId: number = 0;
-  pointerType: string = "";
-  pressure: number = 0;
-  charCode: number = 0;
-  which: number = 0;
-  bubbles: boolean = true;
-  cancelable: boolean = true;
-  eventPhase: number = EVENT_PHASE_AT_TARGET;
-  isTrusted: boolean = true;
-  timeStamp: number = 0;
-  /** Populated for `popstate` events. */
-  state: unknown = null;
-  /** Populated for `hashchange` events. */
-  oldURL: string = "";
-  newURL: string = "";
-  constructor(
-    type: string,
-    target: BlitzNode | null,
-    currentTarget: BlitzNode | null,
-    clientX: number,
-    clientY: number,
-    key: number,
-    modifiers: number,
-    state: unknown = null,
-    oldURL: string = "",
-    newURL: string = "",
-  ) {
-    this.type = type;
-    this.target = target;
-    this.currentTarget = currentTarget;
-    this.clientX = clientX;
-    this.clientY = clientY;
-    this.key = key;
-    this.modifiers = modifiers;
-    this.altKey = (modifiers & MOD_ALT) !== 0;
-    this.ctrlKey = (modifiers & MOD_CONTROL) !== 0;
-    this.metaKey = (modifiers & MOD_META) !== 0;
-    this.shiftKey = (modifiers & MOD_SHIFT) !== 0;
-    this.state = state;
-    this.oldURL = oldURL;
-    this.newURL = newURL;
-  }
-  /** Keyboard code (currently mirrors `key` from Blitz's key_code). */
-  code: number = 0;
-  /** Wheel delta in CSS pixels. */
-  deltaX: number = 0;
-  deltaY: number = 0;
-  propagationStopped: boolean = false;
-  immediateStopped: boolean = false;
-  preventDefault: () => void = () => {
-    if (this.cancelable) this.defaultPrevented = true;
-  };
-  stopPropagation: () => void = () => {
-    this.propagationStopped = true;
-  };
-  stopImmediatePropagation: () => void = () => {
-    this.immediateStopped = true;
-    this.propagationStopped = true;
-  };
-  /** Flags returned to the C event dispatcher. */
-  dispatchFlags: () => number = () => {
-    let flags = 0;
-    if (this.propagationStopped) flags |= EVENT_FLAG_STOP_PROPAGATION;
-    if (this.immediateStopped) flags |= EVENT_FLAG_STOP_IMMEDIATE;
-    if (this.defaultPrevented) flags |= EVENT_FLAG_PREVENT_DEFAULT;
-    return flags;
-  };
-}
-
-export type EventListener = (event: BlitzEvent) => void;
+export { BlitzEvent } from "./event-base.ts";
+export type { EventListener } from "./event-base.ts";
 
 export class CSSStyleDeclaration {
   private handle: number;
@@ -879,12 +802,22 @@ export class BlitzDocumentFragment extends BlitzNode {
 export class BlitzElement extends BlitzNode {
   readonly style: CSSStyleDeclaration;
   readonly classList: DOMTokenList;
+  private datasetMap: DOMStringMap | null = null;
   private ctx2d: CanvasRenderingContext2D | null = null;
   private canvasHandle: number = 0;
   constructor(handle: number, doc: number) {
     super(handle, doc);
     this.style = new CSSStyleDeclaration(handle, doc);
     this.classList = new DOMTokenList(this);
+  }
+
+  get dataset(): DOMStringMap {
+    if (this.datasetMap === null) this.datasetMap = new DOMStringMap(
+      (name: string) => this.getAttribute(name),
+      (name: string, value: string) => this.setAttribute(name, value),
+      (name: string) => this.removeAttribute(name),
+    );
+    return this.datasetMap;
   }
 
   getContext(contextId: string): CanvasRenderingContext2D | null {
@@ -1066,7 +999,6 @@ export class BlitzElement extends BlitzNode {
             keyCode,
             mods,
           );
-          ev.code = keyCode;
           ev.button = button;
           ev.deltaX = deltaX;
           ev.deltaY = deltaY;
@@ -1266,6 +1198,497 @@ export class ComputedStyle {
 }
 
 /// Window features parsed from `window.open`'s third argument.
+/** NodeFilter bit masks and filter results. */
+export const SHOW_ALL = 0xffffffff;
+export const SHOW_ELEMENT = 0x1;
+export const SHOW_TEXT = 0x4;
+export const SHOW_COMMENT = 0x80;
+export const FILTER_ACCEPT = 1;
+export const FILTER_REJECT = 2;
+export const FILTER_SKIP = 3;
+
+export type NodeFilterFn = (node: BlitzNode) => number;
+
+function accepts(node: BlitzNode, whatToShow: number, filter: NodeFilterFn | null): number {
+  const show = 1 << (node.nodeType - 1);
+  if ((whatToShow & show) === 0) return FILTER_SKIP;
+  if (filter !== null) return filter(node);
+  return FILTER_ACCEPT;
+}
+
+/** Live DOM position range. */
+export class Range {
+  startContainer: BlitzNode;
+  startOffset: number = 0;
+  endContainer: BlitzNode;
+  endOffset: number = 0;
+
+  constructor(root: BlitzNode) {
+    this.startContainer = root;
+    this.endContainer = root;
+  }
+
+  get collapsed(): boolean {
+    return this.startContainer === this.endContainer && this.startOffset === this.endOffset;
+  }
+
+  get commonAncestorContainer(): BlitzNode {
+    let node: BlitzNode | null = this.startContainer;
+    while (node !== null) {
+      if (node.contains(this.endContainer)) return node;
+      node = node.parentNode;
+    }
+    return this.startContainer;
+  }
+
+  setStart(node: BlitzNode, offset: number): void {
+    this.startContainer = node;
+    this.startOffset = offset;
+  }
+  setEnd(node: BlitzNode, offset: number): void {
+    this.endContainer = node;
+    this.endOffset = offset;
+  }
+  setStartBefore(node: BlitzNode): void {
+    const parent = node.parentNode;
+    if (parent === null) return;
+    const index = childIndex(parent, node);
+    this.setStart(parent, index);
+  }
+  setStartAfter(node: BlitzNode): void {
+    const parent = node.parentNode;
+    if (parent === null) return;
+    this.setStart(parent, childIndex(parent, node) + 1);
+  }
+  setEndBefore(node: BlitzNode): void {
+    const parent = node.parentNode;
+    if (parent === null) return;
+    this.setEnd(parent, childIndex(parent, node));
+  }
+  setEndAfter(node: BlitzNode): void {
+    const parent = node.parentNode;
+    if (parent === null) return;
+    this.setEnd(parent, childIndex(parent, node) + 1);
+  }
+  selectNode(node: BlitzNode): void {
+    this.setStartBefore(node);
+    this.setEndAfter(node);
+  }
+  selectNodeContents(node: BlitzNode): void {
+    this.setStart(node, 0);
+    this.setEnd(node, node.childNodes.length);
+  }
+  collapse(toStart: boolean = false): void {
+    if (toStart) {
+      this.endContainer = this.startContainer;
+      this.endOffset = this.startOffset;
+    } else {
+      this.startContainer = this.endContainer;
+      this.startOffset = this.endOffset;
+    }
+  }
+  cloneRange(): Range {
+    const copy = new Range(this.startContainer);
+    copy.startContainer = this.startContainer;
+    copy.startOffset = this.startOffset;
+    copy.endContainer = this.endContainer;
+    copy.endOffset = this.endOffset;
+    return copy;
+  }
+  toString(): string {
+    if (this.startContainer === this.endContainer && this.startContainer.nodeType === TEXT_NODE) {
+      const text = this.startContainer.textContent;
+      const from = clamp(this.startOffset, 0, text.length);
+      const to = clamp(this.endOffset, from, text.length);
+      return text.substring(from, to);
+    }
+    return this.startContainer.textContent.substring(this.startOffset);
+  }
+  deleteContents(): void {
+    if (this.startContainer === this.endContainer && this.startContainer.nodeType === TEXT_NODE) {
+      const text = this.startContainer.textContent;
+      const from = clamp(this.startOffset, 0, text.length);
+      const to = clamp(this.endOffset, from, text.length);
+      this.startContainer.textContent = text.substring(0, from) + text.substring(to);
+      this.endOffset = from;
+      return;
+    }
+    const parent = this.commonAncestorContainer;
+    const children = parent.childNodes.slice();
+    const from = clamp(this.startOffset, 0, children.length);
+    const to = clamp(this.endOffset, from, children.length);
+    for (let i = to - 1; i >= from; i--) parent.removeChild(children[i]);
+  }
+  extractContents(): BlitzDocumentFragment {
+    const frag = new BlitzDocumentFragment(this.startContainer.doc);
+    if (this.startContainer === this.endContainer && this.startContainer.nodeType === TEXT_NODE) {
+      const text = this.startContainer.textContent;
+      const from = clamp(this.startOffset, 0, text.length);
+      const to = clamp(this.endOffset, from, text.length);
+      frag.appendChild(new BlitzText(0, this.startContainer.doc));
+      frag.firstChild!.textContent = text.substring(from, to);
+      this.startContainer.textContent = text.substring(0, from) + text.substring(to);
+      this.endOffset = from;
+      return frag;
+    }
+    const parent = this.commonAncestorContainer;
+    const children = parent.childNodes.slice();
+    const from = clamp(this.startOffset, 0, children.length);
+    const to = clamp(this.endOffset, from, children.length);
+    for (let i = from; i < to; i++) frag.appendChild(parent.removeChild(children[i]));
+    return frag;
+  }
+  insertNode(node: BlitzNode): void {
+    const parent = this.startContainer;
+    if (parent.nodeType === TEXT_NODE) {
+      const text = parent.textContent;
+      const offset = clamp(this.startOffset, 0, text.length);
+      const tail = text.substring(offset);
+      parent.textContent = text.substring(0, offset);
+      parent.parentNode?.insertBefore(node, parent.nextSibling);
+      if (tail !== "") parent.textContent = parent.textContent + tail;
+    } else {
+      const children = parent.childNodes;
+      const ref = this.startOffset < children.length ? children[this.startOffset] : null;
+      parent.insertBefore(node, ref);
+    }
+  }
+  getBoundingClientRect(): DOMRect {
+    if (this.startContainer instanceof BlitzElement) {
+      const rect = this.startContainer.getBoundingClientRect();
+      return new DOMRect(rect.x, rect.y, 0, rect.height);
+    }
+    return new DOMRect(0, 0, 0, 0);
+  }
+  detach(): void {}
+}
+
+/** Current text selection for a document. */
+export class Selection {
+  private ranges: Range[] = [];
+  private root: BlitzNode;
+
+  constructor(root: BlitzNode) {
+    this.root = root;
+  }
+
+  get rangeCount(): number { return this.ranges.length; }
+  get isCollapsed(): boolean {
+    return this.ranges.length === 0 || this.ranges[0].collapsed;
+  }
+  get type(): string {
+    return this.ranges.length === 0 ? "None" : (this.ranges[0].collapsed ? "Caret" : "Range");
+  }
+  get anchorNode(): BlitzNode | null {
+    return this.ranges.length === 0 ? null : this.ranges[0].startContainer;
+  }
+  get anchorOffset(): number {
+    return this.ranges.length === 0 ? 0 : this.ranges[0].startOffset;
+  }
+  get focusNode(): BlitzNode | null {
+    return this.ranges.length === 0 ? null : this.ranges[0].endContainer;
+  }
+  get focusOffset(): number {
+    return this.ranges.length === 0 ? 0 : this.ranges[0].endOffset;
+  }
+  getRangeAt(index: number): Range {
+    if (index < 0 || index >= this.ranges.length) throw new Error("IndexSizeError");
+    return this.ranges[index];
+  }
+  addRange(range: Range): void {
+    this.ranges = [range];
+  }
+  removeRange(range: Range): void {
+    const kept: Range[] = [];
+    for (let i = 0; i < this.ranges.length; i++) {
+      if (this.ranges[i] !== range) kept.push(this.ranges[i]);
+    }
+    this.ranges = kept;
+  }
+  removeAllRanges(): void {
+    this.ranges = [];
+  }
+  empty(): void {
+    this.removeAllRanges();
+  }
+  collapse(node: BlitzNode | null, offset: number = 0): void {
+    if (node === null) {
+      this.removeAllRanges();
+      return;
+    }
+    const range = new Range(node);
+    range.setStart(node, offset);
+    range.collapse(true);
+    this.ranges = [range];
+  }
+  collapseToStart(): void {
+    if (this.ranges.length === 0) return;
+    this.ranges[0].collapse(true);
+  }
+  collapseToEnd(): void {
+    if (this.ranges.length === 0) return;
+    this.ranges[0].collapse(false);
+  }
+  selectAllChildren(node: BlitzNode): void {
+    const range = new Range(node);
+    range.selectNodeContents(node);
+    this.ranges = [range];
+  }
+  setBaseAndExtent(anchorNode: BlitzNode, anchorOffset: number, focusNode: BlitzNode, focusOffset: number): void {
+    const range = new Range(anchorNode);
+    range.setStart(anchorNode, anchorOffset);
+    range.setEnd(focusNode, focusOffset);
+    this.ranges = [range];
+  }
+  containsNode(node: BlitzNode): boolean {
+    return this.ranges.length > 0 && this.ranges[0].commonAncestorContainer.contains(node);
+  }
+  toString(): string {
+    return this.ranges.length === 0 ? "" : this.ranges[0].toString();
+  }
+}
+
+/** Depth-first filterable tree walker. */
+export class TreeWalker {
+  readonly root: BlitzNode;
+  readonly whatToShow: number;
+  readonly filter: NodeFilterFn | null;
+  currentNode: BlitzNode;
+
+  constructor(root: BlitzNode, whatToShow: number = SHOW_ALL, filter: NodeFilterFn | null = null) {
+    this.root = root;
+    this.whatToShow = whatToShow;
+    this.filter = filter;
+    this.currentNode = root;
+  }
+
+  private accept(node: BlitzNode): number {
+    if (node === this.root && this.currentNode === this.root) return FILTER_ACCEPT;
+    return accepts(node, this.whatToShow, this.filter);
+  }
+
+  parentNode(): BlitzNode | null {
+    let node = this.currentNode.parentNode;
+    while (node !== null && node !== this.root.parentNode) {
+      const result = this.accept(node);
+      if (result === FILTER_ACCEPT) {
+        this.currentNode = node;
+        return node;
+      }
+      if (node === this.root) return null;
+      node = node.parentNode;
+    }
+    return null;
+  }
+  firstChild(): BlitzNode | null {
+    let node = this.currentNode.firstChild;
+    while (node !== null) {
+      const result = accepts(node, this.whatToShow, this.filter);
+      if (result === FILTER_ACCEPT) { this.currentNode = node; return node; }
+      if (result === FILTER_REJECT) return null;
+      node = node.nextSibling;
+    }
+    return null;
+  }
+  lastChild(): BlitzNode | null {
+    let node = this.currentNode.lastChild;
+    while (node !== null) {
+      const result = accepts(node, this.whatToShow, this.filter);
+      if (result === FILTER_ACCEPT) { this.currentNode = node; return node; }
+      if (result === FILTER_REJECT) return null;
+      node = node.previousSibling;
+    }
+    return null;
+  }
+  nextSibling(): BlitzNode | null {
+    let node = this.currentNode.nextSibling;
+    while (node !== null) {
+      const result = accepts(node, this.whatToShow, this.filter);
+      if (result === FILTER_ACCEPT) { this.currentNode = node; return node; }
+      if (result === FILTER_REJECT) return null;
+      node = node.nextSibling;
+    }
+    return null;
+  }
+  previousSibling(): BlitzNode | null {
+    let node = this.currentNode.previousSibling;
+    while (node !== null) {
+      const result = accepts(node, this.whatToShow, this.filter);
+      if (result === FILTER_ACCEPT) { this.currentNode = node; return node; }
+      if (result === FILTER_REJECT) return null;
+      node = node.previousSibling;
+    }
+    return null;
+  }
+  nextNode(): BlitzNode | null {
+    let node: BlitzNode | null = this.currentNode;
+    while (node !== null) {
+      const child: BlitzNode | null = node.firstChild;
+      if (child !== null) {
+        const result = accepts(child, this.whatToShow, this.filter);
+        if (result === FILTER_ACCEPT) { this.currentNode = child; return child; }
+        if (result === FILTER_SKIP) { node = child; continue; }
+      }
+      let next: BlitzNode | null = node.nextSibling;
+      while (next === null) {
+        if (node === this.root) return null;
+        const parent: BlitzNode | null = node.parentNode;
+        if (parent === null || parent === this.root.parentNode) return null;
+        node = parent;
+        next = node.nextSibling;
+      }
+      const result = accepts(next, this.whatToShow, this.filter);
+      if (result === FILTER_ACCEPT) { this.currentNode = next; return next; }
+      if (result === FILTER_REJECT) continue;
+      node = next;
+    }
+    return null;
+  }
+  previousNode(): BlitzNode | null {
+    let node: BlitzNode | null = this.currentNode;
+    while (node !== null && node !== this.root) {
+      let prev: BlitzNode | null = node.previousSibling;
+      while (prev !== null) {
+        const deep: BlitzNode | null = lastVisible(prev, this.whatToShow, this.filter);
+        if (deep !== null) { this.currentNode = deep; return deep; }
+        const result = accepts(prev, this.whatToShow, this.filter);
+        if (result === FILTER_ACCEPT) { this.currentNode = prev; return prev; }
+        prev = prev.previousSibling;
+      }
+      const parent: BlitzNode | null = node.parentNode;
+      if (parent === null || parent === this.root.parentNode || parent === this.root) return null;
+      node = parent;
+      const result = accepts(node, this.whatToShow, this.filter);
+      if (result === FILTER_ACCEPT) { this.currentNode = node; return node; }
+    }
+    return null;
+  }
+}
+
+function lastVisible(node: BlitzNode, whatToShow: number, filter: NodeFilterFn | null): BlitzNode | null {
+  const children = node.childNodes;
+  for (let i = children.length - 1; i >= 0; i--) {
+    const result = accepts(children[i], whatToShow, filter);
+    if (result === FILTER_REJECT) continue;
+    const descendant = lastVisible(children[i], whatToShow, filter);
+    if (descendant !== null) return descendant;
+    if (result === FILTER_ACCEPT) return children[i];
+  }
+  return null;
+}
+
+/** Forward/backward node iterator over a DOM subtree. */
+export class NodeIterator {
+  readonly root: BlitzNode;
+  readonly whatToShow: number;
+  readonly filter: NodeFilterFn | null;
+  referenceNode: BlitzNode;
+  pointerBeforeReferenceNode: boolean = true;
+  private walker: TreeWalker;
+
+  constructor(root: BlitzNode, whatToShow: number = SHOW_ALL, filter: NodeFilterFn | null = null) {
+    this.root = root;
+    this.whatToShow = whatToShow;
+    this.filter = filter;
+    this.referenceNode = root;
+    this.walker = new TreeWalker(root, whatToShow, filter);
+  }
+  nextNode(): BlitzNode | null {
+    const node = this.walker.nextNode();
+    if (node !== null) { this.referenceNode = node; this.pointerBeforeReferenceNode = false; }
+    return node;
+  }
+  previousNode(): BlitzNode | null {
+    const node = this.walker.previousNode();
+    if (node !== null) { this.referenceNode = node; this.pointerBeforeReferenceNode = false; }
+    return node;
+  }
+  detach(): void {}
+}
+
+function childIndex(parent: BlitzNode, child: BlitzNode): number {
+  const children = parent.childNodes;
+  for (let i = 0; i < children.length; i++) {
+    if (children[i] === child) return i;
+  }
+  return 0;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return value < min ? min : (value > max ? max : value);
+}
+/** Minimal `document.fonts` surface. */
+export class FontFaceSet {
+  readonly status: string = "loaded";
+  readonly size: number = 0;
+  get ready(): Promise<FontFaceSet> { return Promise.resolve(this); }
+  check(_font: string, _text?: string): boolean { return true; }
+  load(_font: string, _text?: string): Promise<FontFaceSet[]> { return Promise.resolve([]); }
+  add(_font: unknown): void {}
+  delete(_font: unknown): boolean { return false; }
+  clear(): void {}
+}
+
+/** Minimal `document.implementation` surface. */
+export class DOMImplementation {
+  createHTMLDocument(title: string = ""): BlitzDocument {
+    const escaped = title.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    return createDocument({ html: "<!doctype html><html><head><title>" + escaped + "</title></head><body></body></html>" });
+  }
+  hasFeature(): boolean { return true; }
+}
+
+/** Parse HTML source into an independent Blitz document. */
+export class DOMParser {
+  parseFromString(source: string, _type: string = "text/html"): BlitzDocument {
+    return createDocument({ html: source });
+  }
+}
+
+/** Serialize a DOM subtree back to an HTML string. */
+export class XMLSerializer {
+  serializeToString(node: BlitzNode | null): string {
+    if (node === null) return "";
+    if (node instanceof BlitzText) {
+      return node.data.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+    if (node instanceof BlitzComment) return "<!--" + node.data + "-->";
+    if (node instanceof BlitzElement) {
+      const tag = node.tagName.toLowerCase();
+      const children = node.childNodes;
+      let inner = "";
+      for (let i = 0; i < children.length; i++) inner += this.serializeToString(children[i]);
+      return "<" + tag + ">" + inner + "</" + tag + ">";
+    }
+    const children = node.childNodes;
+    let inner = "";
+    for (let i = 0; i < children.length; i++) inner += this.serializeToString(children[i]);
+    return inner;
+  }
+}
+
+/** `new Image()` convenience wrapper around `document.createElement("img")`. */
+export class Image {
+  private element: BlitzElement;
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  constructor(width?: number, height?: number) {
+    this.element = document.createElement("img");
+    if (width !== undefined) this.element.setAttribute("width", String(width));
+    if (height !== undefined) this.element.setAttribute("height", String(height));
+  }
+  get src(): string { return this.element.getAttribute("src") ?? ""; }
+  set src(v: string) { this.element.setAttribute("src", v); }
+  get width(): number { return this.element.width; }
+  set width(v: number) { this.element.width = v; }
+  get height(): number { return this.element.height; }
+  set height(v: number) { this.element.height = v; }
+  get complete(): boolean { return true; }
+  get naturalWidth(): number { return this.element.width; }
+  get naturalHeight(): number { return this.element.height; }
+  get node(): BlitzElement { return this.element; }
+}
+
 export interface WindowFeatures {
   width: number;
   height: number;
@@ -1411,13 +1834,18 @@ export function openWindow(
   win.ownedEngine = eng;
   win.popup = feat.popup;
   win.left = feat.left;
-  win.top = feat.top;
+  win.topOffset = feat.top;
   win.viewportWidth = feat.width;
   win.viewportHeight = feat.height;
   openWindows.push(win);
   win.focus();
   return win;
 }
+
+type TimerHandle = ReturnType<typeof setTimeout>;
+let timerSeq = 0;
+const timeoutHandles = new Map<number, TimerHandle>();
+const intervalHandles = new Map<number, TimerHandle>();
 
 export class BlitzWindow {
   doc: number;
@@ -1427,6 +1855,9 @@ export class BlitzWindow {
   readonly AbortSignal: typeof AbortSignal = AbortSignal;
   readonly Blob: typeof Blob = Blob;
   readonly FormData: typeof FormData = FormData;
+  readonly navigator: Navigator = navigator;
+  readonly localStorage: Storage = localStorage;
+  readonly sessionStorage: Storage = sessionStorage;
   location: BlitzLocation;
   history: BlitzHistory;
   document: BlitzDocument;
@@ -1435,11 +1866,42 @@ export class BlitzWindow {
   closed: boolean = false;
   popup: boolean = false;
   left: number = 0;
-  top: number = 0;
+  /** Window placement coordinate (popups); Web `window.top` is the top-level window below. */
+  topOffset: number = 0;
   viewportWidth: number = 800;
   viewportHeight: number = 600;
   ownedEngine: number = 0;
   focused: boolean = false;
+  /** Web `window.top` / `window.self` / `window.parent`: the top-level browsing context. */
+  get top(): BlitzWindow { return this; }
+  get self(): BlitzWindow { return this; }
+  get parent(): BlitzWindow { return this; }
+  setTimeout(callback: () => void, delay: number = 0): number {
+    timerSeq++;
+    const handle = setTimeout(callback, delay);
+    timeoutHandles.set(timerSeq, handle);
+    return timerSeq;
+  }
+  clearTimeout(id: number): void {
+    const handle = timeoutHandles.get(id);
+    if (handle !== undefined) {
+      clearTimeout(handle);
+      timeoutHandles.delete(id);
+    }
+  }
+  setInterval(callback: () => void, delay: number = 0): number {
+    timerSeq++;
+    const handle = setInterval(callback, delay);
+    intervalHandles.set(timerSeq, handle);
+    return timerSeq;
+  }
+  clearInterval(id: number): void {
+    const handle = intervalHandles.get(id);
+    if (handle !== undefined) {
+      clearInterval(handle);
+      intervalHandles.delete(id);
+    }
+  }
   constructor(doc: number, engine: number, url: string = DEFAULT_BASE_URL, owner: BlitzDocument) {
     this.doc = doc;
     this.engine = engine;
@@ -1529,6 +1991,18 @@ export class BlitzWindow {
     }
     return !event.defaultPrevented;
   }
+  /** Adapt a host-built `Event` (e.g. `new CustomEvent`) to the Blitz listener chain. */
+  dispatchWebEvent(event: Event): boolean {
+    const wrapped = new BlitzEvent(event.type, null, null, 0, 0, 0, 0);
+    wrapped.bubbles = event.bubbles;
+    wrapped.cancelable = event.cancelable;
+    wrapped.isTrusted = event.isTrusted;
+    if (event instanceof CustomEvent) wrapped.detail = event.detail;
+    const ok = this.dispatchEvent(wrapped);
+    if (wrapped.defaultPrevented) event.preventDefault();
+    return ok;
+  }
+  getSelection(): Selection { return this.document.getSelection(); }
   fetch(input: string | Request, init?: RequestInit): Promise<Response> {
     return domFetch(input, init);
   }
@@ -1737,6 +2211,11 @@ export class BlitzDocument {
   readonly handle: number;
   readonly engine: number;
   readonly window: BlitzWindow;
+  readonly hidden: boolean = false;
+  readonly visibilityState: string = "visible";
+  readonly fonts: FontFaceSet = new FontFaceSet();
+  readonly implementation: DOMImplementation = new DOMImplementation();
+  private selection: Selection | null = null;
   constructor(handle: number, engine: number, url: string = DEFAULT_BASE_URL, ownerWindow?: BlitzWindow) {
     this.handle = handle;
     this.engine = engine;
@@ -1877,6 +2356,48 @@ export class BlitzDocument {
   focusNext(reverse: boolean = false): BlitzElement | null {
     const handle = blitzDocumentFocusNext(this.handle, reverse ? 1 : 0);
     return handle === 0 ? null : wrap(handle, this.handle) as BlitzElement;
+  }
+  createRange(): Range {
+    const root = this.documentElement ?? this.body;
+    if (root === null) throw new Error("document has no root element");
+    return new Range(root);
+  }
+  createTreeWalker(root: BlitzNode, whatToShow: number = SHOW_ALL, filter: NodeFilterFn | null = null): TreeWalker {
+    return new TreeWalker(root, whatToShow, filter);
+  }
+  createNodeIterator(root: BlitzNode, whatToShow: number = SHOW_ALL, filter: NodeFilterFn | null = null): NodeIterator {
+    return new NodeIterator(root, whatToShow, filter);
+  }
+  getSelection(): Selection {
+    if (this.selection === null) {
+      const root = this.documentElement ?? this.body;
+      if (root === null) throw new Error("document has no root element");
+      this.selection = new Selection(root);
+    }
+    return this.selection;
+  }
+  elementFromPoint(x: number, y: number): BlitzElement | null {
+    const handle = blitzDocumentElementFromPoint(this.handle, x, y);
+    if (handle === 0) return null;
+    const node = wrapNode(handle, this.handle);
+    return node instanceof BlitzElement ? node : null;
+  }
+  createElementNS(_namespaceURI: string | null, qualifiedName: string): BlitzElement {
+    return this.createElement(qualifiedName);
+  }
+  execCommand(commandId: string, _showUI?: boolean, value?: string): boolean {
+    const command = commandId.toLowerCase();
+    if (command === "inserttext" || command === "insertplaintext") {
+      if (value !== undefined) blitzDocumentDispatchTextInput(this.handle, value);
+      return true;
+    }
+    if (command === "copy" || command === "cut" || command === "paste") return true;
+    return false;
+  }
+  queryCommandSupported(commandId: string): boolean {
+    const command = commandId.toLowerCase();
+    return command === "inserttext" || command === "insertplaintext"
+      || command === "copy" || command === "cut" || command === "paste";
   }
   get activeElement(): BlitzElement | null {
     const handle = blitzDocumentGetActiveElement(this.handle);

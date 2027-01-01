@@ -61,6 +61,7 @@ uint32_t blitz_document_get_active_element(uint32_t a);
 bool blitz_document_set_focus(uint32_t a, uint32_t b);
 void blitz_document_blur(uint32_t a);
 uint32_t blitz_document_focus_next(uint32_t a, uint32_t b);
+uint32_t blitz_document_element_from_point(uint32_t a, float b, float c);
 int32_t blitz_node_get_value(uint32_t a, uint8_t *b_ptr, size_t b_len);
 void blitz_node_set_value(uint32_t a, const uint8_t *b_ptr, size_t b_len);
 bool blitz_node_get_checked(uint32_t a);

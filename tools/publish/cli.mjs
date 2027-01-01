@@ -21,7 +21,7 @@ import { npmPublish, normalizeScope, parsePublishArgs } from "./npm-utils.mjs";
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const SRC = path.join(ROOT, "blitz-capi/examples/scriptc-app");
 const OUT = path.join(ROOT, "dist/npm/dom");
-const SOURCE_FILES = ["dom.ts", "canvas2d.ts", "history.ts", "mutations.ts", "layout-hub.ts", "observers.ts", "abort.ts", "blob.ts", "files.ts", "form-data.ts", "fetch.ts"];
+const SOURCE_FILES = ["dom.ts", "canvas2d.ts", "history.ts", "mutations.ts", "layout-hub.ts", "observers.ts", "abort.ts", "blob.ts", "files.ts", "form-data.ts", "fetch.ts", "dataset.ts", "event-base.ts", "events.ts", "storage.ts", "navigator.ts", "css-utils.ts", "file-reader.ts"];
 const REFERENCE_LINE = '/// <reference path="./blitz.d.ts" />\n';
 const IMPORT_RE = /(\bfrom\s*|\bimport\s*|\bimport\s*\()(["'])([^"']+)\2/g;
 const CAPI_PLATFORMS = ["linux-x64", "darwin-arm64", "darwin-x64", "win32-x64"];
@@ -192,6 +192,13 @@ function main() {
       "./files": "./files.ts",
       "./form-data": "./form-data.ts",
       "./fetch": "./fetch.ts",
+      "./dataset": "./dataset.ts",
+      "./event-base": "./event-base.ts",
+      "./events": "./events.ts",
+      "./storage": "./storage.ts",
+      "./navigator": "./navigator.ts",
+      "./css-utils": "./css-utils.ts",
+      "./file-reader": "./file-reader.ts",
       "./blitz-abi.ts": "./blitz-abi.ts",
       "./ffi.json": "./ffi.json",
       "./package.json": "./package.json",

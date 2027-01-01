@@ -31,7 +31,7 @@ if (first === null) throw new Error("window.open returned null");
 if (first === window) throw new Error("_blank must create a new window");
 if (first.opener !== window) throw new Error("opener must be the calling window");
 if (first.name !== "") throw new Error("default _blank window name must be empty");
-if (!first.popup || first.left !== 30 || first.top !== 40) throw new Error("features not parsed");
+if (!first.popup || first.left !== 30 || first.topOffset !== 40) throw new Error("features not parsed");
 if (first.innerWidth !== 420 || first.innerHeight !== 280) throw new Error("viewport not applied");
 if (first.document.URL !== "https://app.example.com/about") throw new Error("new window URL mismatch");
 if (first.location.href !== "https://app.example.com/about") throw new Error("new window location mismatch");

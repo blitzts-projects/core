@@ -97,6 +97,8 @@ declare function blitzDocumentSetFocus(a: number, b: number): boolean;
 declare function blitzDocumentBlur(a: number): void;
 /** Move focus to the next focusable node (reverse=1 moves backwards). */
 declare function blitzDocumentFocusNext(a: number, b: number): number;
+/** Hit-test viewport-relative CSS coordinates; returns the element handle or 0. */
+declare function blitzDocumentElementFromPoint(a: number, b: number, c: number): number;
 /** Write a form control's value into `out`. */
 declare function blitzNodeGetValue(a: number, b: Uint8Array): number;
 /** Set a form control's value. */

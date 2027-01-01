@@ -721,6 +721,17 @@ c_fn! {
 }
 
 c_fn! {
+    blitz_document_element_from_point(doc: Handle, x: f32, y: f32) -> Handle {
+        with_state(|s| {
+            let ds = find_doc(s, doc)?;
+            let node_id = ds.doc.element_from_point(x, y)?;
+            Some(ds.handle(node_id))
+        })
+        .unwrap_or(0)
+    }
+}
+
+c_fn! {
     /// Write the document URL into `out`.
     blitz_document_url(doc: Handle, out: *mut u8, cap: usize) -> i32 {
         let url = with_state(|s| find_doc(s, doc).and_then(|ds| ds.url.clone()));

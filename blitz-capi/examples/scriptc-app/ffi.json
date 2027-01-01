@@ -453,6 +453,16 @@
       "returns": "u32"
     },
     {
+      "name": "blitzDocumentElementFromPoint",
+      "symbol": "blitz_document_element_from_point",
+      "params": [
+        "u32",
+        "f32",
+        "f32"
+      ],
+      "returns": "u32"
+    },
+    {
       "name": "blitzNodeGetValue",
       "symbol": "blitz_node_get_value",
       "params": [

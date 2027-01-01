@@ -208,7 +208,7 @@ async function testDomIntegration() {
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "blitzts-history-test-"));
   try {
-    for (const name of ["dom.ts", "canvas2d.ts", "history.ts", "mutations.ts", "layout-hub.ts", "abort.ts", "blob.ts", "files.ts", "form-data.ts", "fetch.ts"]) {
+    for (const name of ["dom.ts", "canvas2d.ts", "history.ts", "mutations.ts", "layout-hub.ts", "abort.ts", "blob.ts", "files.ts", "form-data.ts", "fetch.ts", "dataset.ts", "event-base.ts", "events.ts", "storage.ts", "navigator.ts", "css-utils.ts", "file-reader.ts"]) {
       const text = fs.readFileSync(path.join(srcDir, name), "utf8")
         .replace(/^\/\/\/ <reference path=.*\n/m, "")
         .replaceAll('"./canvas2d.ts"', '"./canvas2d.mjs"')
@@ -219,7 +219,14 @@ async function testDomIntegration() {
         .replaceAll('"./blob.ts"', '"./blob.mjs"')
         .replaceAll('"./files.ts"', '"./files.mjs"')
         .replaceAll('"./form-data.ts"', '"./form-data.mjs"')
-        .replaceAll('"./fetch.ts"', '"./fetch.mjs"');
+        .replaceAll('"./fetch.ts"', '"./fetch.mjs"')
+        .replaceAll('"./dataset.ts"', '"./dataset.mjs"')
+        .replaceAll('"./event-base.ts"', '"./event-base.mjs"')
+        .replaceAll('"./events.ts"', '"./events.mjs"')
+        .replaceAll('"./storage.ts"', '"./storage.mjs"')
+        .replaceAll('"./navigator.ts"', '"./navigator.mjs"')
+        .replaceAll('"./css-utils.ts"', '"./css-utils.mjs"')
+        .replaceAll('"./file-reader.ts"', '"./file-reader.mjs"');
       fs.writeFileSync(path.join(tmp, name.replace(/\.ts$/, ".mjs")), stripTypeScriptTypes(text, { mode: "strip" }));
     }
     const dom = await import(pathToFileURL(path.join(tmp, "dom.mjs")).href);
