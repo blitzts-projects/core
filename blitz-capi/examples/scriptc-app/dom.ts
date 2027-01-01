@@ -36,13 +36,9 @@ import {
   setFileDialogResult,
 } from "./files.ts";
 import {
-  Headers,
   Request,
   type RequestInit,
-  Response,
   fetch as domFetch,
-  setFetchContext,
-  setNetworkProvider,
 } from "./fetch.ts";
 import { AbortError, isAbortError } from "./abort.ts";
 import { Blob, FormData, encodeFormData, formDataBoundary } from "./form-data.ts";
@@ -82,9 +78,8 @@ export {
   DomMouseEvent as MouseEvent, DomPointerEvent as PointerEvent,
   DomStorageEvent as StorageEvent, DomUIEvent as UIEvent, DomWheelEvent as WheelEvent,
   AbortError, Blob, DOMStringMap, File, FileList, FormData,
-  Headers, Request, Response, Storage, domFetch as fetch, encodeFormData, formDataBoundary,
+  Request, Storage, domFetch as fetch, encodeFormData, formDataBoundary,
   isAbortError, localStorage, sessionStorage, setFileDialogResult, registerVirtualFile,
-  setNetworkProvider,
 };
 
 /** Serialize a form's data set (including selected files) to JSON without sending it. */
@@ -2394,10 +2389,6 @@ export class BlitzWindow {
   fetch(input: string | Request, init?: RequestInit): Promise<Response> {
     return domFetch(input, init);
   }
-  /** Pump completed async fetch responses without calling full layout resolve. */
-  drainFetches(): number {
-    return blitzDocumentDrainFetches(this.doc);
-  }
   getComputedStyle(element: BlitzElement): ComputedStyle {
     return new ComputedStyle(element.handle);
   }
@@ -2803,7 +2794,6 @@ export function createDocument(options: DocumentOptions = {}): BlitzDocument {
     options.height !== undefined ? options.height : 600,
     options.scale !== undefined ? options.scale : 1.0,
   );
-  setFetchContext(handle, eng);
   return doc;
 }
 
@@ -2811,7 +2801,6 @@ export function setDocument(doc: BlitzDocument): void {
   engine = doc.engine;
   document = doc;
   window = doc.window;
-  setFetchContext(doc.handle, doc.engine);
 }
 
 let ownedEngine: number = 0;

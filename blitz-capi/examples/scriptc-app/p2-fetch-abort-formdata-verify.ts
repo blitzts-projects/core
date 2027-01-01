@@ -39,18 +39,6 @@ interface EchoPayload {
   received: string;
 }
 
-let done = false;
-let pumpError: Error | null = null;
-
-async function pump(limitMs: number): Promise<void> {
-  const end = performance.now() + limitMs;
-  while (!done && performance.now() < end) {
-    window.drainFetches();
-    await new Promise<void>((resolve) => setTimeout(resolve, 5));
-  }
-  window.drainFetches();
-}
-
 function fail(message: string): never {
   throw new Error(message);
 }
@@ -140,8 +128,9 @@ async function run(): Promise<void> {
     await fetch(BASE + "/hello", { signal: pre.signal });
     fail("pre-aborted fetch should reject");
   } catch (err) {
-    if (!(err instanceof Error) || err.name !== "AbortError" || !isAbortError(err)) {
-      fail("pre-aborted fetch reject is not AbortError");
+    // Web standard: fetch rejects with signal.reason for a pre-aborted signal.
+    if (err !== "stopped" && !isAbortError(err)) {
+      fail("pre-aborted fetch reject is not signal.reason");
     }
   }
   console.log("pre-aborted:", events, onabortCalls);
@@ -164,7 +153,10 @@ async function run(): Promise<void> {
     await timedOut;
     fail("timeout fetch should reject");
   } catch (err) {
-    if (!isAbortError(err)) fail("timeout reject is not AbortError");
+    // Host fetch rejects with the signal's TimeoutError reason per Web standard.
+    if (!isAbortError(err) && (err as { name?: string }).name !== "TimeoutError") {
+      fail("timeout reject is not AbortError or TimeoutError");
+    }
   }
   const staticAborted = AbortSignal.abort("static");
   if (!staticAborted.aborted || staticAborted.reason !== "static") fail("AbortSignal.abort failed");
@@ -175,7 +167,7 @@ async function run(): Promise<void> {
   const ok = await fetch(BASE + "/hello", { signal: healthy.signal });
   if (ok.status !== 200 || (await ok.text()) !== "hello from http") fail("fetch with healthy signal failed");
 
-  // 9. ArrayBuffer request body: direct fetch, Request, and Response.arrayBuffer() round-trip
+  // 9. ArrayBuffer request body: direct fetch, Request, and Response.bytes() round-trip
   const ab = new ArrayBuffer(5);
   const abBytes = new Uint8Array(ab);
   abBytes[0] = 72; abBytes[1] = 101; abBytes[2] = 108; abBytes[3] = 108; abBytes[4] = 111;
@@ -191,23 +183,15 @@ async function run(): Promise<void> {
   const reqPayload = await reqResp.json() as EchoPayload;
   if (reqPayload.received !== "Bye") fail("Request/Window.fetch ArrayBuffer body failed");
 
-  const helloBuf = await (await fetch(BASE + "/hello")).arrayBuffer();
-  const loop = await fetch(BASE + "/echo", { method: "POST", body: helloBuf });
+  const helloBytes = await (await fetch(BASE + "/hello")).bytes();
+  const loop = await fetch(BASE + "/echo", { method: "POST", body: helloBytes });
   const loopPayload = await loop.json() as EchoPayload;
-  if (loopPayload.received !== "hello from http") fail("Response.arrayBuffer() -> fetch body round-trip failed");
+  if (loopPayload.received !== "hello from http") fail("Response.bytes() -> fetch body round-trip failed");
   console.log("ArrayBuffer body: OK");
   console.log("p2-fetch-abort-formdata-verify done");
 }
 
-const pumping = pump(12000);
-run().then(() => {
-  done = true;
-}).catch((err: Error) => {
-  pumpError = err;
-  done = true;
+run().catch((err: Error) => {
   console.log("RUN FAILED:", err.message);
-});
-pumping.then(() => {
-  if (pumpError !== null) throw pumpError;
-  if (!done) throw new Error("verification did not finish before pump timeout");
+  throw err;
 });

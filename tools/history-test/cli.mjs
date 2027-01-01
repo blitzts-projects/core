@@ -208,7 +208,7 @@ async function testDomIntegration() {
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "blitzts-history-test-"));
   try {
-    for (const name of ["dom.ts", "shadow-dom.ts", "selector.ts", "canvas2d.ts", "history.ts", "mutations.ts", "layout-hub.ts", "observers.ts", "abort.ts", "blob.ts", "files.ts", "form-data.ts", "fetch.ts", "dataset.ts", "event-base.ts", "events.ts", "storage.ts", "navigator.ts", "css-utils.ts", "file-reader.ts"]) {
+    for (const name of ["dom.ts", "shadow-dom.ts", "selector.ts", "canvas2d.ts", "history.ts", "mutations.ts", "layout-hub.ts", "observers.ts", "abort.ts", "blob.ts", "files.ts", "form-data.ts", "fetch.ts", "fetch-native.ts", "dataset.ts", "event-base.ts", "events.ts", "storage.ts", "navigator.ts", "css-utils.ts", "file-reader.ts"]) {
       const text = fs.readFileSync(path.join(srcDir, name), "utf8")
         .replace(/^\/\/\/ <reference path=.*\n/m, "")
         .replaceAll('"./dom.ts"', '"./dom.mjs"')
@@ -224,6 +224,7 @@ async function testDomIntegration() {
         .replaceAll('"./files.ts"', '"./files.mjs"')
         .replaceAll('"./form-data.ts"', '"./form-data.mjs"')
         .replaceAll('"./fetch.ts"', '"./fetch.mjs"')
+        .replaceAll('"./fetch-native.ts"', '"./fetch-native.mjs"')
         .replaceAll('"./dataset.ts"', '"./dataset.mjs"')
         .replaceAll('"./event-base.ts"', '"./event-base.mjs"')
         .replaceAll('"./events.ts"', '"./events.mjs"')

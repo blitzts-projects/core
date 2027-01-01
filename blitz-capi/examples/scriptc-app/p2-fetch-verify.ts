@@ -1,27 +1,11 @@
 /// <reference path="./blitz.d.ts" />
-// End-to-end verification of real async fetch() against a local HTTP server,
-// plus the injected async network provider path.
+// End-to-end verification of real async fetch() against a local HTTP server.
 
-import {
-  fetch,
-  init,
-  setNetworkProvider,
-  window,
-} from "./dom.ts";
+import { fetch, init } from "./dom.ts";
 
 init();
 
 const BASE = "http://127.0.0.1:18765";
-
-let done = false;
-
-async function pump(limitMs: number): Promise<void> {
-  const end = performance.now() + limitMs;
-  while (!done && performance.now() < end) {
-    window.drainFetches();
-    await new Promise<void>((resolve) => setTimeout(resolve, 5));
-  }
-}
 
 async function run(): Promise<void> {
   const r1 = await fetch(BASE + "/hello");
@@ -44,20 +28,19 @@ async function run(): Promise<void> {
     console.log("rejected:", err instanceof Error ? "Error" : "unknown");
   }
 
-  setNetworkProvider((doc: number, id: number, method: string, url: string, headersJson: string, body: Uint8Array) => {
-    const encoded = new TextEncoder().encode("injected:" + method + ":" + url);
-    blitzDocumentFetchComplete(doc, id, 202, '[["x-custom","yes"]]', encoded);
+  const r5 = await fetch(BASE + "/echo", {
+    method: "POST",
+    headers: { "x-custom": "yes" },
+    body: "injected",
   });
-  const r5 = await fetch("https://example.invalid/virtual", { method: "PUT" });
-  console.log("provider:", r5.status, r5.headers.get("x-custom"), await r5.text());
-  setNetworkProvider(null);
+  console.log("POST custom header:", r5.status, await r5.text());
 
   console.log("p2-fetch-verify done");
 }
 
-const pumping = pump(8000);
 run().then(() => {
-  done = true;
   console.log("run resolved");
+}).catch((err: Error) => {
+  console.log("RUN FAILED:", err.message);
+  throw err;
 });
-void pumping;

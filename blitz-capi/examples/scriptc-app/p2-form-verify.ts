@@ -104,10 +104,8 @@ setFileDialogResult(null);
 async function waitForUploads(): Promise<void> {
   const end = performance.now() + 500;
   while (performance.now() < end) {
-    window.drainFetches();
     await new Promise<void>((resolve) => setTimeout(resolve, 10));
   }
-  window.drainFetches();
 }
 waitForUploads().then(() => {
   console.log("p2-form-verify done");
