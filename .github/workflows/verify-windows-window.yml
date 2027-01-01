@@ -35,7 +35,7 @@ jobs:
       - name: Create starter project from npm
         shell: pwsh
         run: |
-          npm exec --prefer-online --registry=https://registry.npmjs.org --yes -- @blitzts/create-app@0.1.12 my-app --bundler vite --template react --install
+          npm exec --prefer-online --registry=https://registry.npmjs.org --yes -- @blitzts/create-app@latest my-app --bundler vite --template react --install
           node -e "for (const p of ['dom','blitz-capi-win32-x64','vite-native-codemod','react','react-dom']) console.log('@blitzts/' + p, require('./my-app/node_modules/@blitzts/' + p + '/package.json').version)"
 
       - name: Native build and link with showWindow

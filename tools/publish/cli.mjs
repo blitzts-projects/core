@@ -29,11 +29,10 @@ const CAPI_PLATFORMS = ["linux-x64", "darwin-arm64", "darwin-x64", "win32-x64"];
 function parseArgs(argv) {
   return parsePublishArgs(argv, {
     version: "0.3.0",
-    platformVersion: "0.4.0",
   });
 }
 
-function readmeFor(pkgName, version, capiPkgName, capiVersion) {
+function readmeFor(pkgName, version, capiPkgName, bindingCount) {
   return `# ${pkgName}
 
 Browser-style DOM, Canvas 2D and \`requestAnimationFrame\` layer over the
@@ -69,10 +68,10 @@ with no runtime file IO.
 
 ## Linking the native library
 
-The package includes \`ffi.json\` with all C ABI bindings (206 functions) and
+The package includes \`ffi.json\` with all C ABI bindings (${bindingCount} functions) and
 system libraries; \`libraries\` is intentionally empty because the Blitz native
 library is platform-specific. npm installs the matching optional dependency
-(\`${capiPkgName}@${capiVersion}\` and its darwin-arm64 / darwin-x64 / win32-x64
+(\`${capiPkgName}@latest\` and its darwin-arm64 / darwin-x64 / win32-x64
 siblings: \`.so\`, \`.dylib\`, \`.dll\`), and \`vite-native-codemod\` resolves it automatically into
 \`.native/ffi.json\` during \`--build\`.
 
@@ -179,7 +178,7 @@ function main() {
     optionalDependencies: Object.fromEntries(
       CAPI_PLATFORMS.map((platform) => [
         scope ? `${scope}/blitz-capi-${platform}` : `blitz-capi-${platform}`,
-        args.platformVersion,
+        "latest",
       ]),
     ),
     exports: {
@@ -205,8 +204,8 @@ function main() {
     },
   };
   fs.writeFileSync(path.join(OUT, "package.json"), JSON.stringify(pkgJson, null, 2) + "\n");
-  fs.writeFileSync(path.join(OUT, "README.md"), readmeFor(pkgName, args.version, capiPkgName, args.platformVersion));
-  console.log(`Generated ${pkgName}@${args.version}: ${ffi.functions.length} C ABI bindings, ${CAPI_PLATFORMS.length} optional platform libraries @${args.platformVersion}.`);
+  fs.writeFileSync(path.join(OUT, "README.md"), readmeFor(pkgName, args.version, capiPkgName, ffi.functions.length));
+  console.log(`Generated ${pkgName}@${args.version}: ${ffi.functions.length} C ABI bindings, ${CAPI_PLATFORMS.length} optional platform libraries @latest.`);
 
   if (args.verify) {
     const { errors, fileCount, jsCount } = verify(OUT, pkgJson);
