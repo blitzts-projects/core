@@ -236,6 +236,48 @@ fn c_abi_drives_dom_events_and_render() {
 }
 
 #[test]
+fn placeholder_and_repeating_gradient_render() {
+    let engine = blitz_capi::blitz_engine_create();
+    let html = b"<html><body style=\"background:#ffffff;margin:0;padding:20px\">\
+<div style=\"width:200px;height:100px;background-image:radial-gradient(circle, #d8cebc 1px, transparent 1px);background-size:24px 24px\"></div>\
+<input placeholder=\"Enter task name\" style=\"width:220px;height:40px;border:1px solid #cccccc;color:#2c3e50;font-size:16px;padding:0 8px;margin-top:20px\">\
+</body></html>";
+    let doc = blitz_capi::blitz_document_from_html(engine, html.as_ptr(), html.len());
+    blitz_capi::blitz_document_set_viewport(doc, 300.0, 220.0, 1.0);
+    blitz_capi::blitz_document_resolve(doc, 0.0);
+    let mut pixels = vec![0u8; 300 * 220 * 4];
+    let rendered = blitz_capi::blitz_document_render(doc, pixels.as_mut_ptr(), pixels.len());
+    assert_eq!(rendered, pixels.len() as i32);
+
+    let at = |x: usize, y: usize| -> (u8, u8, u8) {
+        let i = (y * 300 + x) * 4;
+        (pixels[i], pixels[i + 1], pixels[i + 2])
+    };
+    // Dots of #d8cebc (216, 206, 188) inside the 200x100 gradient div.
+    let dots = (20..120)
+        .flat_map(|y| (20..220).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let (r, g, b) = at(x, y);
+            r > 185 && r < 235 && g > 175 && g < 225 && b > 155 && b < 210
+        })
+        .count();
+    assert!(dots > 20, "expected repeating radial-gradient dots, got {dots}");
+
+    // Dark glyph pixels of the input's placeholder text.
+    let glyphs = (140..180)
+        .flat_map(|y| (28..200).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let (r, g, b) = at(x, y);
+            r < 180 && g < 180 && b < 180
+        })
+        .count();
+    assert!(glyphs > 50, "expected placeholder glyphs, got {glyphs}");
+
+    blitz_capi::blitz_document_destroy(doc);
+    blitz_capi::blitz_engine_destroy(engine);
+}
+
+#[test]
 fn buffer_too_small_is_reported() {
     let engine = blitz_capi::blitz_engine_create();
     let html = b"<title>0123456789</title>";
@@ -522,6 +564,65 @@ fn animation_frame_scheduling() {
     let mut text = [0u8; 64];
     let len = blitz_capi::blitz_node_text(status, text.as_mut_ptr(), text.len());
     assert_eq!(&text[..len as usize], b"updated in rAF");
+
+    blitz_capi::blitz_document_destroy(doc);
+    blitz_capi::blitz_engine_destroy(engine);
+}
+
+#[test]
+fn svg_camel_case_attributes_are_normalized() {
+    let engine = blitz_capi::blitz_engine_create();
+    let html = b"<html><body style=\"background:#ffffff;margin:0\"></body></html>";
+    let doc = blitz_capi::blitz_document_from_html(engine, html.as_ptr(), html.len());
+    blitz_capi::blitz_document_set_viewport(doc, 120.0, 120.0, 1.0);
+    let body = blitz_capi::blitz_document_query_selector(doc, b"body".as_ptr(), 4);
+
+    let svg_ns = b"http://www.w3.org/2000/svg";
+    let svg = blitz_capi::blitz_node_create_element_ns(
+        doc,
+        svg_ns.as_ptr(),
+        svg_ns.len(),
+        b"svg".as_ptr(),
+        3,
+    );
+    let path = blitz_capi::blitz_node_create_element_ns(
+        doc,
+        svg_ns.as_ptr(),
+        svg_ns.len(),
+        b"path".as_ptr(),
+        4,
+    );
+    assert_ne!(svg, 0);
+    assert_ne!(path, 0);
+    blitz_capi::blitz_node_set_attribute(svg, b"width".as_ptr(), 5, b"120".as_ptr(), 3);
+    blitz_capi::blitz_node_set_attribute(svg, b"height".as_ptr(), 6, b"120".as_ptr(), 3);
+    blitz_capi::blitz_node_set_attribute(svg, b"viewBox".as_ptr(), 7, b"0 0 120 120".as_ptr(), 11);
+    blitz_capi::blitz_node_set_attribute(
+        svg,
+        b"stroke".as_ptr(),
+        6,
+        b"rgb(44, 62, 80)".as_ptr(),
+        15,
+    );
+    blitz_capi::blitz_node_set_attribute(path, b"d".as_ptr(), 1, b"M10 60 L110 60".as_ptr(), 14);
+    // React/JSX camelCase spelling must map to the SVG `stroke-width` attribute.
+    blitz_capi::blitz_node_set_attribute(path, b"strokeWidth".as_ptr(), 11, b"20".as_ptr(), 2);
+    blitz_capi::blitz_node_append_child(svg, path);
+    blitz_capi::blitz_node_append_child(body, svg);
+
+    blitz_capi::blitz_document_resolve(doc, 0.0);
+    let mut pixels = vec![0u8; 120 * 120 * 4];
+    assert_eq!(
+        blitz_capi::blitz_document_render(doc, pixels.as_mut_ptr(), pixels.len()),
+        pixels.len() as i32
+    );
+    let at = |x: usize, y: usize| -> (u8, u8, u8) {
+        let i = (y * 120 + x) * 4;
+        (pixels[i], pixels[i + 1], pixels[i + 2])
+    };
+    assert_eq!(at(60, 60), (44, 62, 80), "camelCase strokeWidth must paint a 20px stroke");
+    assert_eq!(at(60, 52), (44, 62, 80));
+    assert_eq!(at(60, 20), (255, 255, 255));
 
     blitz_capi::blitz_document_destroy(doc);
     blitz_capi::blitz_engine_destroy(engine);

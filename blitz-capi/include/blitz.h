@@ -98,6 +98,7 @@ uint32_t blitz_node_last_child(uint32_t a);
 uint32_t blitz_node_previous_sibling(uint32_t a);
 uint32_t blitz_node_next_sibling(uint32_t a);
 uint32_t blitz_node_create_element(uint32_t a, const uint8_t *b_ptr, size_t b_len);
+uint32_t blitz_node_create_element_ns(uint32_t a, const uint8_t *b_ptr, size_t b_len, const uint8_t *c_ptr, size_t c_len);
 uint32_t blitz_node_create_text(uint32_t a, const uint8_t *b_ptr, size_t b_len);
 uint32_t blitz_node_create_comment(uint32_t a, const uint8_t *b_ptr, size_t b_len);
 void blitz_node_append_child(uint32_t a, uint32_t b);

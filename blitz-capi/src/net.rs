@@ -9,7 +9,7 @@ use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
 
 use crate::c_fn;
 use crate::document::find_doc;
-use crate::state::{Callback, Handle, ResourceFn, emit_redraw, in_str, out_slice, with_state};
+use crate::state::{Callback, Handle, ResourceFn, defer_if_state_borrowed, emit_redraw, in_str, out_slice, with_state};
 
 /// Safe because `blitz-capi` is thread-local: the callback is installed and
 /// invoked on the engine's owning thread only (see `state.rs`).
@@ -25,14 +25,18 @@ pub(crate) struct CallbackNetProvider {
 impl NetProvider for CallbackNetProvider {
     fn fetch(&self, _doc_id: usize, request: Request, handler: Box<dyn NetHandler>) {
         let url = request.url.to_string();
-        let id = with_state(|s| {
-            s.next_resource = s.next_resource.wrapping_add(1).max(1);
-            let id = s.next_resource;
-            s.pending_resources.insert(id, (self.doc, url.clone(), handler));
-            id
+        let cb = self.callback.0;
+        let doc = self.doc;
+        defer_if_state_borrowed(move || {
+            let id = with_state(|s| {
+                s.next_resource = s.next_resource.wrapping_add(1).max(1);
+                let id = s.next_resource;
+                s.pending_resources.insert(id, (doc, url.clone(), handler));
+                id
+            });
+            let bytes = url.as_bytes();
+            (cb.func)(bytes.as_ptr(), bytes.len(), id, cb.ctx);
         });
-        let bytes = url.as_bytes();
-        (self.callback.0.func)(bytes.as_ptr(), bytes.len(), id, self.callback.0.ctx);
     }
 }
 

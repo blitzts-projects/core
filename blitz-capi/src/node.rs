@@ -11,6 +11,71 @@ use crate::state::{
     write_bytes,
 };
 
+/// React/JSX spells hyphenated SVG attributes in camelCase (`strokeWidth`,
+/// `strokeLinecap`, ...). HTML's SVG attribute case-adjustment maps those to
+/// their canonical hyphenated names; DOM `setAttribute` bypasses the parser, so
+/// we must apply the same mapping or usvg ignores the attribute and falls back
+/// to defaults (e.g. a 1px hairline stroke).
+fn normalize_svg_attr(name: &str) -> &str {
+    match name {
+        "alignmentBaseline" => "alignment-baseline",
+        "baselineShift" => "baseline-shift",
+        "clipPath" => "clip-path",
+        "clipRule" => "clip-rule",
+        "colorInterpolation" => "color-interpolation",
+        "colorInterpolationFilters" => "color-interpolation-filters",
+        "colorProfile" => "color-profile",
+        "colorRendering" => "color-rendering",
+        "dominantBaseline" => "dominant-baseline",
+        "enableBackground" => "enable-background",
+        "fillOpacity" => "fill-opacity",
+        "fillRule" => "fill-rule",
+        "floodColor" => "flood-color",
+        "floodOpacity" => "flood-opacity",
+        "fontFamily" => "font-family",
+        "fontSize" => "font-size",
+        "fontSizeAdjust" => "font-size-adjust",
+        "fontStretch" => "font-stretch",
+        "fontStyle" => "font-style",
+        "fontVariant" => "font-variant",
+        "fontWeight" => "font-weight",
+        "glyphOrientationHorizontal" => "glyph-orientation-horizontal",
+        "glyphOrientationVertical" => "glyph-orientation-vertical",
+        "imageRendering" => "image-rendering",
+        "letterSpacing" => "letter-spacing",
+        "lightingColor" => "lighting-color",
+        "markerEnd" => "marker-end",
+        "markerMid" => "marker-mid",
+        "markerStart" => "marker-start",
+        "pointerEvents" => "pointer-events",
+        "shapeRendering" => "shape-rendering",
+        "stopColor" => "stop-color",
+        "stopOpacity" => "stop-opacity",
+        "strokeDasharray" => "stroke-dasharray",
+        "strokeDashoffset" => "stroke-dashoffset",
+        "strokeLinecap" => "stroke-linecap",
+        "strokeLinejoin" => "stroke-linejoin",
+        "strokeMiterlimit" => "stroke-miterlimit",
+        "strokeOpacity" => "stroke-opacity",
+        "strokeWidth" => "stroke-width",
+        "textAnchor" => "text-anchor",
+        "textDecoration" => "text-decoration",
+        "textRendering" => "text-rendering",
+        "unicodeBidi" => "unicode-bidi",
+        "vectorEffect" => "vector-effect",
+        "wordSpacing" => "word-spacing",
+        "writingMode" => "writing-mode",
+        _ => name,
+    }
+}
+
+fn is_svg_element(ds: &crate::state::DocumentState, id: blitz_dom::NodeId) -> bool {
+    ds.doc
+        .get_node(id)
+        .and_then(|n| n.data.downcast_element())
+        .is_some_and(|el| el.name.ns == ns!(svg))
+}
+
 c_fn! {
     /// Write the node's tag name into `out`.
     blitz_node_tag(node: Handle, out: *mut u8, cap: usize) -> i32 {
@@ -178,16 +243,21 @@ c_fn! {
         };
         find_in_all(|ds| {
             let id = ds.id(node)?;
+            let attr = if is_svg_element(ds, id) {
+                normalize_svg_attr(name)
+            } else {
+                name
+            };
             let mut mutr = ds.doc.mutate();
-            mutr.set_attribute(id, QualName::new(None, ns!(), LocalName::from(name)), value);
+            mutr.set_attribute(id, QualName::new(None, ns!(), LocalName::from(attr)), value);
             mutr.flush();
             drop(mutr);
             // Keep form control state in sync when React/Vue set `value` or
             // `checked` through the generic setAttribute path.
-            if name == "value" || name == "checked" {
+            if attr == "value" || attr == "checked" {
                 if let Some(n) = ds.doc.get_node_mut(id) {
                     if let Some(el) = n.data.downcast_element_mut() {
-                        if name == "value" {
+                        if attr == "value" {
                             if let Some(input) = el.text_input_data_mut() {
                                 input.editor.set_text(value);
                             }
@@ -225,10 +295,15 @@ c_fn! {
         };
         find_in_all(|ds| {
             let id = ds.id(node)?;
+            let attr = if is_svg_element(ds, id) {
+                normalize_svg_attr(name)
+            } else {
+                name
+            };
             let mut mutr = ds.doc.mutate();
             mutr.clear_attribute(
                 id,
-                QualName::new(None, ns!(), LocalName::from(name)),
+                QualName::new(None, ns!(), LocalName::from(attr)),
             );
             mutr.flush();
             drop(mutr);
@@ -400,6 +475,46 @@ c_fn! {
                 let mut mutr = ds.doc.mutate();
                 let id = mutr.create_element(
                     QualName::new(None, ns!(html), LocalName::from(tag)),
+                    Vec::new(),
+                );
+                mutr.flush();
+                id
+            };
+            ds.handle(id)
+        })
+    }
+}
+
+c_fn! {
+    /// Create an element in `doc` with an explicit namespace URI.
+    /// SVG elements must carry `ns!(svg)` for Blitz's SVG rendering path;
+    /// all other namespaces fall back to HTML.
+    blitz_node_create_element_ns(
+        doc: Handle,
+        ns_ptr: *const u8,
+        ns_len: usize,
+        tag_ptr: *const u8,
+        tag_len: usize,
+    ) -> Handle {
+        let (Some(ns_uri), Some(tag)) = (
+            unsafe { in_str(ns_ptr, ns_len) },
+            unsafe { in_str(tag_ptr, tag_len) },
+        ) else {
+            return 0;
+        };
+        let ns = if ns_uri == "http://www.w3.org/2000/svg" {
+            ns!(svg)
+        } else {
+            ns!(html)
+        };
+        with_state(|s| {
+            let Some(ds) = find_doc(s, doc) else {
+                return 0;
+            };
+            let id = {
+                let mut mutr = ds.doc.mutate();
+                let id = mutr.create_element(
+                    QualName::new(None, ns, LocalName::from(tag)),
                     Vec::new(),
                 );
                 mutr.flush();

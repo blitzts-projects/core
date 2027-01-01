@@ -1,0 +1,218 @@
+diff --git a/packages/blitz-dom/src/node/text.rs b/packages/blitz-dom/src/node/text.rs
+--- a/packages/blitz-dom/src/node/text.rs
++++ b/packages/blitz-dom/src/node/text.rs
+@@ -34,6 +34,10 @@
+ pub struct TextInputData {
+     /// The editor holding the input's value, selection and text layout
+     pub editor: Box<TextEditor<TextBrush>>,
++    /// Separate editor holding the laid-out `placeholder` attribute, shown only
++    /// while `editor` is empty. Kept as a `TextEditor` so it shares parley's
++    /// font/style/layout pipeline with the value editor.
++    pub placeholder: Option<Box<TextEditor<TextBrush>>>,
+     wrap_width: Option<f32>,
+     /// Whether the input is a singleline or multiline input
+     pub is_multiline: bool,
+@@ -61,11 +65,17 @@
+         let editor = Box::new(TextEditor::new(16.0));
+         Self {
+             editor,
++            placeholder: None,
+             wrap_width: None,
+             is_multiline,
+             scroll_offset: 0.0,
+             content_box_subpixel_offset: taffy::Point::ZERO,
+         }
++    }
++
++    /// The laid-out placeholder editor, if the input has a `placeholder` attribute.
++    pub fn placeholder_editor(&self) -> Option<&TextEditor<TextBrush>> {
++        self.placeholder.as_deref()
+     }
+ 
+     pub(crate) fn selection_endpoints(&self) -> TextSelectionEndpoints {
+diff --git a/packages/blitz-dom/src/layout/construct.rs b/packages/blitz-dom/src/layout/construct.rs
+--- a/packages/blitz-dom/src/layout/construct.rs
++++ b/packages/blitz-dom/src/layout/construct.rs
+@@ -23,7 +23,7 @@
+     layout::damage::{
+         CONSTRUCT_BOX, CONSTRUCT_DESCENDENT, CONSTRUCT_FC, sort_layout_children_by_order,
+     },
+-    node::{NodeFlags, NodeKind, SpecialElementData, TextInputData, TextLayout},
++    node::{NodeFlags, NodeKind, SpecialElementData, TextBrush, TextInputData, TextLayout},
+     qual_name,
+     text::parley::stylo_to_parley,
+     traversal::iter_children_and_pseudos,
+@@ -930,6 +930,9 @@
+     } else {
+         node.attr(local_name!("value")).unwrap_or("").to_string()
+     };
++    let placeholder = node
++        .attr(local_name!("placeholder"))
++        .map(str::to_string);
+     let is_focussed = node.is_focussed();
+     let ime_purpose = node.ime_purpose();
+     let element = &mut node.data.downcast_element_mut().unwrap();
+@@ -953,40 +956,57 @@
+ 
+     text_input_data.set_scale(doc.viewport.scale());
+     text_input_data.set_wrap_width(None);
+-    let editor = &mut text_input_data.editor;
+-
+-    let styles = editor.edit_styles();
+-    styles.retain(|_| false);
+-    styles.insert(StyleProperty::FontFamily(parley_style.font_family));
+-    styles.insert(StyleProperty::FontSize(parley_style.font_size));
+-    styles.insert(StyleProperty::FontWidth(parley_style.font_width));
+-    styles.insert(StyleProperty::FontStyle(parley_style.font_style));
+-    styles.insert(StyleProperty::FontWeight(parley_style.font_weight));
+-    styles.insert(StyleProperty::FontVariations(parley_style.font_variations));
+-    styles.insert(StyleProperty::FontFeatures(parley_style.font_features));
+-    styles.insert(StyleProperty::LineHeight(parley_style.line_height));
+-    styles.insert(StyleProperty::WordSpacing(parley_style.word_spacing));
+-    styles.insert(StyleProperty::LetterSpacing(parley_style.letter_spacing));
+-    styles.insert(StyleProperty::WordBreak(parley_style.word_break));
+-    styles.insert(StyleProperty::OverflowWrap(parley_style.overflow_wrap));
+-    styles.insert(StyleProperty::TextWrapMode(parley_style.text_wrap_mode));
+-    styles.insert(StyleProperty::WhiteSpaceCollapse(
+-        parley_style.white_space_collapse,
+-    ));
+-    styles.insert(StyleProperty::Brush(parley_style.brush));
+-    editor.set_alignment(alignment);
+-    editor.set_base_direction(base_direction);
++
++    let configure_styles = |editor: &mut parley_web::TextEditor<TextBrush>| {
++        let styles = editor.edit_styles();
++        styles.retain(|_| false);
++        styles.insert(StyleProperty::FontFamily(parley_style.font_family.clone()));
++        styles.insert(StyleProperty::FontSize(parley_style.font_size.clone()));
++        styles.insert(StyleProperty::FontWidth(parley_style.font_width.clone()));
++        styles.insert(StyleProperty::FontStyle(parley_style.font_style.clone()));
++        styles.insert(StyleProperty::FontWeight(parley_style.font_weight.clone()));
++        styles.insert(StyleProperty::FontVariations(parley_style.font_variations.clone()));
++        styles.insert(StyleProperty::FontFeatures(parley_style.font_features.clone()));
++        styles.insert(StyleProperty::LineHeight(parley_style.line_height.clone()));
++        styles.insert(StyleProperty::WordSpacing(parley_style.word_spacing.clone()));
++        styles.insert(StyleProperty::LetterSpacing(parley_style.letter_spacing.clone()));
++        styles.insert(StyleProperty::WordBreak(parley_style.word_break.clone()));
++        styles.insert(StyleProperty::OverflowWrap(parley_style.overflow_wrap.clone()));
++        styles.insert(StyleProperty::TextWrapMode(parley_style.text_wrap_mode.clone()));
++        styles.insert(StyleProperty::WhiteSpaceCollapse(
++            parley_style.white_space_collapse.clone(),
++        ));
++        styles.insert(StyleProperty::Brush(parley_style.brush.clone()));
++        editor.set_alignment(alignment);
++        editor.set_base_direction(base_direction);
++    };
++
++    configure_styles(&mut text_input_data.editor);
+ 
+     // This runs again when the `type` attribute changes, which is what masks or reveals the value.
+-    editor
++    text_input_data
++        .editor
+         .driver(&mut doc.font_ctx.lock().unwrap(), &mut doc.layout_ctx)
+         .set_masked(is_password);
+ 
+     // A single-line input never wraps, so its text is laid out now. A textarea's is laid out once
+     // layout knows its width.
+     if !is_multiline {
++        text_input_data
++            .editor
++            .refresh_layout(&mut doc.font_ctx.lock().unwrap(), &mut doc.layout_ctx);
++    }
++
++    // Lay out the `placeholder` attribute with the same font styles so paint can
++    // display it whenever the input's value is empty.
++    text_input_data.placeholder = placeholder.map(|text| {
++        let mut editor = Box::new(parley_web::TextEditor::new(16.0));
++        editor.set_scale(doc.viewport.scale());
++        configure_styles(&mut editor);
++        editor.set_text(&text);
+         editor.refresh_layout(&mut doc.font_ctx.lock().unwrap(), &mut doc.layout_ctx);
+-    }
++        editor
++    });
+ }
+ 
+ fn create_checkbox_input(doc: &mut BaseDocument, input_element_id: NodeId) {
+diff --git a/packages/blitz-paint/src/render/background.rs b/packages/blitz-paint/src/render/background.rs
+--- a/packages/blitz-paint/src/render/background.rs
++++ b/packages/blitz-paint/src/render/background.rs
+@@ -653,8 +653,10 @@
+             bg_size.height,
+         );
+ 
+-        // FIXME: https://wpt.live/css/css-backgrounds/background-size/background-size-near-zero-gradient.html
+-        if x.count as u64 * y.count as u64 > 500 {
++        // Guard against near-zero gradient tiles (https://wpt.live/css/css-backgrounds/background-size/background-size-near-zero-gradient.html)
++        // while still allowing normal repeating gradients such as a 24px dot pattern on a
++        // 800x600 viewport (~700 tiles).
++        if x.count as u64 * y.count as u64 > 4096 {
+             return;
+         }
+ 
+diff --git a/packages/blitz-paint/src/render.rs b/packages/blitz-paint/src/render.rs
+--- a/packages/blitz-paint/src/render.rs
++++ b/packages/blitz-paint/src/render.rs
+@@ -1110,9 +1110,17 @@
+             let transform = self.transform
+                 * Affine::translate((pos.x * self.scale - scroll_x, pos.y * self.scale - scroll_y));
+ 
+-            if self.node.is_focussed() {
++            let placeholder_editor = if input_data.editor.raw_text().is_empty() {
++                input_data.placeholder_editor()
++            } else {
++                None
++            };
++            let showing_placeholder = placeholder_editor.is_some();
++            let active_editor = placeholder_editor.unwrap_or(&input_data.editor);
++
++            if !showing_placeholder && self.node.is_focussed() {
+                 // Render selection/caret
+-                for (rect, _line_idx) in input_data.editor.selection_geometry().iter() {
++                for (rect, _line_idx) in active_editor.selection_geometry().iter() {
+                     scene.fill(
+                         Fill::NonZero,
+                         transform,
+@@ -1122,8 +1130,8 @@
+                         AntiAliasing::Enabled,
+                     );
+                 }
+-                if input_data.editor.selection_is_collapsed()
+-                    && let Some(cursor) = input_data.editor.cursor_geometry(1.5)
++                if active_editor.selection_is_collapsed()
++                    && let Some(cursor) = active_editor.cursor_geometry(1.5)
+                 {
+                     let color = self.style.get_inherited_text().color;
+                     let caret_color = match &self.style.get_inherited_ui().caret_color.0 {
+@@ -1142,16 +1150,27 @@
+                 };
+             }
+ 
+-            // Render text
++            // Render text (placeholder uses a muted version of the input's color)
++            let placeholder_brush = if showing_placeholder {
++                let c = self.style.clone_color().as_srgb_color();
++                Some(Color::new([
++                    c.components[0],
++                    c.components[1],
++                    c.components[2],
++                    c.components[3] * 0.54,
++                ]))
++            } else {
++                None
++            };
+             let mut draw_text_context = self.context.draw_text_context.borrow_mut();
+             crate::text::stroke_text(
+                 scene,
+-                input_data.editor.try_layout().unwrap().lines(),
++                active_editor.try_layout().unwrap().lines(),
+                 self.context.dom,
+                 transform,
+                 TextPaintOptions {
+                     scale: self.scale,
+-                    brush_override: None,
++                    brush_override: placeholder_brush,
+                     hint: self.visual_zoom == 1.0,
+                 },
+                 self.node.id,

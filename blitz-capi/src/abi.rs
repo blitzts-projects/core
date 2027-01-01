@@ -304,6 +304,7 @@ bindings! {
     "Return the previous sibling node handle, or 0."; blitzNodePreviousSibling / blitz_node_previous_sibling (V(T::U32)) -> U32;
     "Return the next sibling node handle, or 0."; blitzNodeNextSibling / blitz_node_next_sibling (V(T::U32)) -> U32;
     "Create an element in `doc`."; blitzNodeCreateElement / blitz_node_create_element (V(T::U32), V(T::String)) -> U32;
+    "Create an element in `doc` with an explicit namespace URI."; blitzNodeCreateElementNS / blitz_node_create_element_ns (V(T::U32), V(T::String), V(T::String)) -> U32;
     "Create a text node in `doc`."; blitzNodeCreateText / blitz_node_create_text (V(T::U32), V(T::String)) -> U32;
     "Create a comment node in `doc`."; blitzNodeCreateComment / blitz_node_create_comment (V(T::U32), V(T::String)) -> U32;
     "Append `child` to `parent`."; blitzNodeAppendChild / blitz_node_append_child (V(T::U32), V(T::U32)) -> Void;

@@ -296,14 +296,56 @@ impl State {
 
 std::thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+    static DEFERRED_STATE_WORK: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) };
+    static DRAINING_DEFERRED: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
-    STATE.with(|cell| {
+    let result = STATE.with(|cell| {
         let mut guard = cell.borrow_mut();
         let state = guard.get_or_insert_with(State::default);
         f(state)
-    })
+    });
+    drain_deferred();
+    result
+}
+
+/// Run `work` now when no `State` borrow is active, otherwise queue it until
+/// the outermost `with_state` call has released its borrow.
+///
+/// `blitz-dom`'s mutator can synchronously call `NetProvider::fetch` while the
+/// C API holds `&mut State` (for example `blitz_node_insert_before` inserting
+/// an `<img>`). The scriptc resource callback re-enters the C ABI synchronously,
+/// so both registration and callback dispatch must happen outside the borrow.
+pub fn defer_if_state_borrowed(work: impl FnOnce() + 'static) {
+    let reentrant = DRAINING_DEFERRED.with(|d| d.get())
+        || STATE.with(|cell| cell.try_borrow_mut().is_err());
+    if !reentrant {
+        work();
+        return;
+    }
+    DEFERRED_STATE_WORK.with(|q| q.borrow_mut().push(Box::new(work)));
+}
+
+fn drain_deferred() {
+    if DRAINING_DEFERRED.with(|d| d.replace(true)) {
+        return;
+    }
+    // Bound the queue so a pathological callback cannot spin forever.
+    for _ in 0..4096 {
+        let work = DEFERRED_STATE_WORK.with(|q| {
+            let mut q = q.borrow_mut();
+            if q.is_empty() { None } else { Some(q.remove(0)) }
+        });
+        let Some(work) = work else {
+            DRAINING_DEFERRED.with(|d| d.set(false));
+            return;
+        };
+        work();
+    }
+    DEFERRED_STATE_WORK.with(|q| q.borrow_mut().clear());
+    DRAINING_DEFERRED.with(|d| d.set(false));
+    eprintln!("blitz-capi: deferred state work queue overflow");
 }
 
 /// Write `bytes` into a caller-owned buffer, returning the byte count or

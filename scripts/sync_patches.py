@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Regenerate the thin `[patch]` crates from patches/blitz-canvas-bitmap.patch.
+"""Regenerate the thin `[patch]` crates from patches/*.patch.
 
 Upstream (/workspace/blitz) stays pristine: every source file in a patch crate
-is a symlink into the upstream crate except the three files touched by the
-patch, which are materialized with the patch applied.
+is a symlink into the upstream crate except the files touched by the patches,
+which are materialized with the patches applied in order.
 
 Usage: python3 scripts/sync_patches.py [--upstream /workspace/blitz]
 """
@@ -15,7 +15,10 @@ import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PATCH = ROOT / "patches/blitz-canvas-bitmap.patch"
+PATCHES = [
+    ROOT / "patches/blitz-canvas-bitmap.patch",
+    ROOT / "patches/blitz-web-compat.patch",
+]
 PATCHED_CRATES = {
     "blitz-dom": "packages/blitz-dom",
     "blitz-paint": "packages/blitz-paint",
@@ -56,8 +59,8 @@ def apply_hunks(original: str, hunks: list[list[str]]) -> str:
     return "".join(out)
 
 
-def parse_patch() -> dict[str, str]:
-    text = PATCH.read_text()
+def parse_patch(path: Path) -> dict[str, list[list[str]]]:
+    text = path.read_text()
     files: dict[str, list[list[str]]] = {}
     current_file = None
     current_hunk = None
@@ -88,7 +91,12 @@ def main() -> None:
     ap.add_argument("--upstream", default="/workspace/blitz")
     args = ap.parse_args()
     upstream = Path(args.upstream).resolve()
-    hunks_by_file = parse_patch()
+    # Group hunks per patch so each patch is applied against the result of the
+    # previous one (line numbers are relative to the file at that step).
+    hunks_by_file: dict[str, list[list[list[str]]]] = {}
+    for patch in PATCHES:
+        for rel, hunks in parse_patch(patch).items():
+            hunks_by_file.setdefault(rel, []).append(hunks)
 
     for crate, upstream_rel in PATCHED_CRATES.items():
         upstream_src = upstream / upstream_rel / "src"
@@ -127,10 +135,12 @@ def main() -> None:
             if not rel.startswith(prefix):
                 continue
             src_rel = rel[len(prefix):]
-            original = (upstream_src / src_rel).read_text()
+            content = (upstream_src / src_rel).read_text()
+            for patch_hunks in hunks:
+                content = apply_hunks(content, patch_hunks)
             dst = dst_src / src_rel
             dst.unlink()
-            dst.write_text(apply_hunks(original, hunks))
+            dst.write_text(content)
             print(f"patched {crate}/{src_rel}")
 
     print("patch crates synced; upstream untouched")
