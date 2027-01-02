@@ -2693,6 +2693,22 @@ export class BlitzDocument {
   get defaultView(): BlitzWindow {
     return this.window;
   }
+  /** Document-level events (`DOMContentLoaded`, `fullscreenchange`, custom events)
+   *  share the window listener table so bubbles reach document listeners. */
+  addEventListener(
+    type: string,
+    listener: EventListener,
+    options?: boolean | AddEventListenerOptions,
+  ): void {
+    this.window.addEventListener(type, listener, options);
+  }
+  removeEventListener(
+    type: string,
+    listener?: EventListener,
+    options?: boolean | AddEventListenerOptions,
+  ): void {
+    this.window.removeEventListener(type, listener, options);
+  }
   get location(): BlitzLocation {
     return this.window.location;
   }
