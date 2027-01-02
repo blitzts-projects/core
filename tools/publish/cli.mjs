@@ -178,17 +178,44 @@ function verify(dir, pkgJson) {
 }
 
 function makeAbiTs() {
+  // Generate the signature-only C ABI from ffi.json so every manifest function
+  // is bound, plus `blitz_*_callback` types (which scriptc does not inject) and
+  // any hand-written fetch bindings absent from ffi.json.
   const raw = fs.readFileSync(path.join(SRC, "blitz.d.ts"), "utf8");
-  // Keep the `blitz_*_callback` types alongside the `declare function` bindings:
-  // scriptc's preflight TypeScript check runs before `--ffi` callback types are
-  // available, so they must be declared here. globals.ts carries no DOM global
-  // declarations and no `/// <reference path="./blitz.d.ts" />`, so the ABI has
-  // exactly one definition site (no SC0001 duplicate identifiers).
-  const body = raw
-    .replace(/^declare\s+function\b/gm, "function")
-    .replace(/\n{3,}/g, "\n\n")
-    .trimEnd();
-  return `export {};\ndeclare global {\n${body}\n}\n`;
+  const rawLines = raw.split("\n");
+  const callbacks = rawLines.filter((l) => /^type blitz_\w+_callback\s*=/.test(l));
+  const ffi = JSON.parse(fs.readFileSync(path.join(SRC, "ffi.json"), "utf8"));
+  const prim = {
+    u32: "number", i32: "number", u8: "number", bool: "boolean",
+    f32: "number", f64: "number", string: "string",
+    bytes: "Uint8Array", "mutable-bytes": "Uint8Array"
+  };
+  const tsType = (t) => (t === "void" ? "void" : (prim[t] ?? "number"));
+  const paramType = (p) => {
+    if (typeof p === "string") return prim[p] ?? "number";
+    if (p.callback) return `blitz_${p.callback.id}_callback`;
+    return "number";
+  };
+  const decl = ffi.functions.map((f) => {
+    const params = f.params
+      .filter((p) => !(p && typeof p === "object" && "context" in p))
+      .map((p, i) => `arg${i}: ${paramType(p)}`);
+    return `function ${f.name}(${params.join(", ")}): ${tsType(f.returns)};`;
+  });
+  const fromFfi = new Set(ffi.functions.map((f) => f.name));
+  const extra = rawLines
+    .filter((l) => /^declare function (blitz\w+)\(/.test(l))
+    .filter((l) => !fromFfi.has(l.match(/^declare function (blitz\w+)/)[1]))
+    .map((l) => l.replace(/^declare function /, "function"));
+  // Fetch ABI is provided by libblitz_capi but not listed in ffi.json.
+  const fetchAbi = [
+    "type blitz_fetch_response_callback = (arg0: number, arg1: number, arg2: number, arg3: string, arg4: Uint8Array) => void;",
+    "function blitzSetFetchResponseCallback(a: number, callback: blitz_fetch_response_callback): void;",
+    "function blitzDocumentFetchStart(a: number, b: string, c: string, d: string, e: Uint8Array): number;",
+    "function blitzDocumentFetchAbort(a: number, b: number): void;",
+    "function blitzDocumentDrainFetches(a: number): number;"
+  ];
+  return `export {};\ndeclare global {\n${[...callbacks, ...decl, ...extra, ...fetchAbi].join("\n")}\n}\n`;
 }
 
 function main() {
