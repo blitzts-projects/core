@@ -11,10 +11,14 @@ import * as historyMod from "./history.ts";
 import * as eventsMod from "./events.ts";
 import * as canvasMod from "./canvas2d.ts";
 
-// scriptc requires each declared global to be initialized in the declaring
-// module; these direct assignments establish the initial bindings, and
-// `init()` refreshes them via `installGlobals()` on every document reset.
-Object.assign(globalThis, {
+// Install the runtime Web globals without changing the TypeScript type world.
+// scriptc derives global declarations from direct `Object.assign(globalThis, ...)`
+// targets; passing the host as a plain record keeps every runtime binding while
+// letting the standard `lib.dom.d.ts` supply the types (so `HTMLElement`,
+// `document`, `window` and the event constructors stay single, consistent types).
+// `installGlobals()` refreshes these bindings on every document reset.
+const runtimeGlobals = globalThis as unknown as Record<string, unknown>;
+Object.assign(runtimeGlobals, {
   reportError: undefined,
   customElements: dom.customElements,
   HTMLElement: dom.BlitzElement,
