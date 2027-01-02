@@ -21,7 +21,7 @@ import { npmPublish, normalizeScope, parsePublishArgs } from "./npm-utils.mjs";
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const SRC = path.join(ROOT, "blitz-capi/examples/scriptc-app");
 const OUT = path.join(ROOT, "dist/npm/dom");
-const SOURCE_FILES = ["dom.ts", "globals.ts", "shadow-dom.ts", "selector.ts", "canvas2d.ts", "history.ts", "mutations.ts", "layout-hub.ts", "observers.ts", "abort.ts", "blob.ts", "files.ts", "form-data.ts", "fetch.ts", "fetch-native.ts", "dataset.ts", "message-channel.ts", "event-base.ts", "events.ts", "storage.ts", "navigator.ts", "css-utils.ts", "file-reader.ts"];
+const SOURCE_FILES = ["dom.ts", "globals.ts", "shadow-dom.ts", "selector.ts", "canvas2d.ts", "history.ts", "mutations.ts", "layout-hub.ts", "observers.ts", "abort.ts", "blob.ts", "files.ts", "form-data.ts", "fetch.ts", "fetch-native.ts", "dataset.ts", "message-channel.ts", "event-base.ts", "events.ts", "storage.ts", "navigator.ts", "css-utils.ts", "file-reader.ts", "plural-rules.ts"];
 const REFERENCE_LINE = '/// <reference path="./blitz.d.ts" />\n';
 const IMPORT_RE = /(\bfrom\s*|\bimport\s*|\bimport\s*\()(["'])([^"']+)\2/g;
 const CAPI_PLATFORMS = ["linux-x64", "darwin-arm64", "darwin-x64", "win32-x64"];
@@ -236,7 +236,7 @@ function main() {
   const ffi = JSON.parse(fs.readFileSync(path.join(SRC, "ffi.json"), "utf8"));
   ffi.libraries = [];
   fs.writeFileSync(path.join(OUT, "ffi.json"), JSON.stringify(ffi, null, 2) + "\n");
-  fs.writeFileSync(path.join(OUT, "index.ts"), `import "./blitz-abi.ts";\nexport * from "./dom.ts";\nexport * from "./canvas2d.ts";\nexport * from "./history.ts";\nexport * from "./observers.ts";\n`);
+  fs.writeFileSync(path.join(OUT, "index.ts"), `import "./blitz-abi.ts";\nexport * from "./dom.ts";\nexport * from "./canvas2d.ts";\nexport * from "./history.ts";\nexport * from "./observers.ts";\nexport * from "./plural-rules.ts";\n`);
   fs.copyFileSync(path.join(ROOT, "LICENSE"), path.join(OUT, "LICENSE"));
 
   const pkgJson = {
@@ -276,6 +276,7 @@ function main() {
       "./navigator": "./navigator.ts",
       "./css-utils": "./css-utils.ts",
       "./file-reader": "./file-reader.ts",
+      "./plural-rules": "./plural-rules.ts",
       "./blitz-abi.ts": "./blitz-abi.ts",
       "./ffi.json": "./ffi.json",
       "./package.json": "./package.json",
