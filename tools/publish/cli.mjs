@@ -179,11 +179,12 @@ function verify(dir, pkgJson) {
 
 function makeAbiTs() {
   const raw = fs.readFileSync(path.join(SRC, "blitz.d.ts"), "utf8");
-  // `scriptc build --ffi` generates the `blitz_*_callback` types from ffi.json
-  // callbacks itself. Redeclaring them here causes SC0001 duplicate identifier
-  // errors, so keep only the `declare function` bindings for the C ABI.
+  // Keep the `blitz_*_callback` types alongside the `declare function` bindings:
+  // scriptc's preflight TypeScript check runs before `--ffi` callback types are
+  // available, so they must be declared here. globals.ts carries no DOM global
+  // declarations and no `/// <reference path="./blitz.d.ts" />`, so the ABI has
+  // exactly one definition site (no SC0001 duplicate identifiers).
   const body = raw
-    .replace(/^type\s+blitz_\w+_callback\s*=.*$/gm, "")
     .replace(/^declare\s+function\b/gm, "function")
     .replace(/\n{3,}/g, "\n\n")
     .trimEnd();
