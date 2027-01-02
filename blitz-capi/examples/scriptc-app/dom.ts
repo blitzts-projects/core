@@ -2981,6 +2981,8 @@ export function installGlobals(): void {
   // Cast through `unknown` so `dom.ts` compiles standalone (without the
   // `declare global` block that lives in `globals.ts`).
   const g = globalThis as unknown as Record<string, unknown>;
+  g.reportError = undefined;
+  g.FileList = FileList;
   g.customElements = customElements;
   g.HTMLElement = BlitzElement;
   g.window = window;
